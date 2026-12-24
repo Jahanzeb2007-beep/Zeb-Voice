@@ -1,1 +1,404 @@
+use base64::{engine::general_purpose::STANDARD, Engine};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use worker::*;
 
+const RTC: &str = "https://rtc.live.cloudflare.com/v1";
+const PAGE: &str = include_str!("../index.html");
+const SEATS: usize = 12;
+const MAX_PEOPLE: usize = 100;
+
+fn directory(env: &Env) -> Result<Stub> {
+    env.durable_object("DIR")?.id_from_name("main")?.get_stub()
+}
+
+fn uid_of(token: &str) -> String {
+    Sha256::digest(token.as_bytes()).iter().take(12).map(|b| format!("{b:02x}")).collect()
+}
+
+fn query(url: &Url, key: &str) -> Option<String> {
+    url.query_pairs().find(|(k, _)| k == key).map(|(_, v)| v.into_owned())
+}
+
+fn cut(v: &str, n: usize) -> String {
+    v.trim().chars().take(n).collect()
+}
+
+fn fail(message: &str, status: u16) -> Result<Response> {
+    Ok(Response::from_json(&json!({ "error": message }))?.with_status(status))
+}
+
+#[event(fetch)]
+async fn main(req: Request, env: Env, _ctx: Context) -> Result<Response> {
+    let url = req.url()?;
+    if url.path().starts_with("/api/") {
+        return directory(&env)?.fetch_with_request(req).await;
+    }
+    if url.path() == "/ws" {
+        let room = cut(&query(&url, "room").unwrap_or_else(|| "lobby".into()), 30);
+        return env.durable_object("ROOM")?.id_from_name(&room)?.get_stub()?.fetch_with_request(req).await;
+    }
+    Response::from_html(PAGE)
+}
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+struct Person {
+    id: String,
+    name: String,
+    room: String,
+    uid: Option<String>,
+    seat: Option<usize>,
+    sid: Option<String>,
+    live: bool,
+    pull: Option<String>,
+}
+
+fn person(ws: &WebSocket) -> Person {
+    ws.deserialize_attachment::<Person>().ok().flatten().unwrap_or_default()
+}
+
+#[durable_object]
+pub struct Room {
+    state: State,
+    env: Env,
+}
+
+impl DurableObject for Room {
+    fn new(state: State, env: Env) -> Self {
+        if let Ok(pair) = WebSocketRequestResponsePair::new("ping", "pong") {
+            state.set_websocket_auto_response(&pair);
+        }
+        Self { state, env }
+    }
+
+    async fn fetch(&self, req: Request) -> Result<Response> {
+        if req.headers().get("Upgrade")?.as_deref() != Some("websocket") {
+            return Response::error("websocket", 426);
+        }
+        if self.state.get_websockets().len() >= MAX_PEOPLE {
+            return Response::error("Room full", 429);
+        }
+        let url = req.url()?;
+        let room = cut(&query(&url, "room").unwrap_or_else(|| "lobby".into()), 30);
+        let mut name = query(&url, "name").unwrap_or_default();
+        let mut uid = None;
+        if let Some(token) = query(&url, "token") {
+            let id = uid_of(&token);
+            let mut res = directory(&self.env)?.fetch_with_str(&format!("https://dir/internal/user?uid={id}")).await?;
+            if let Some(username) = res.json::<Value>().await?["username"].as_str() {
+                name = username.into();
+                uid = Some(id);
+            }
+        }
+        let mut name = cut(&name, 20);
+        if name.is_empty() {
+            name = "Guest".into();
+        }
+        let pair = WebSocketPair::new()?;
+        self.state.accept_web_socket(&pair.server);
+        let me = Person { id: uuid::Uuid::new_v4().to_string(), name, room, uid, ..Default::default() };
+        pair.server.serialize_attachment(&me)?;
+        self.broadcast_state(None).await;
+        Response::from_websocket(pair.client)
+    }
+
+    async fn websocket_message(&self, ws: WebSocket, message: WebSocketIncomingMessage) -> Result<()> {
+        let WebSocketIncomingMessage::String(raw) = message else { return Ok(()) };
+        let m: Value = serde_json::from_str(&raw).unwrap_or_default();
+        let mut reply = match self.handle(&ws, &m).await {
+            Ok(v) => v,
+            Err(e) => json!({ "error": e.to_string() }),
+        };
+        reply["id"] = m["id"].clone();
+        ws.send_with_str(reply.to_string())
+    }
+
+    async fn websocket_close(&self, ws: WebSocket, _code: usize, _reason: String, _clean: bool) -> Result<()> {
+        self.broadcast_state(Some(&person(&ws).id)).await;
+        Ok(())
+    }
+
+    async fn websocket_error(&self, ws: WebSocket, _error: Error) -> Result<()> {
+        self.broadcast_state(Some(&person(&ws).id)).await;
+        Ok(())
+    }
+}
+
+impl Room {
+    fn people(&self, skip: Option<&str>) -> Vec<(WebSocket, Person)> {
+        self.state
+            .get_websockets()
+            .into_iter()
+            .map(|w| {
+                let p = person(&w);
+                (w, p)
+            })
+            .filter(|(_, p)| Some(p.id.as_str()) != skip)
+            .collect()
+    }
+
+    fn send(&self, message: Value, skip: Option<&str>) {
+        let text = message.to_string();
+        for (ws, _) in self.people(skip) {
+            let _ = ws.send_with_str(&text);
+        }
+    }
+
+    async fn broadcast_state(&self, skip: Option<&str>) {
+        let people = self.people(skip);
+        let mut seats = vec![Value::Null; SEATS];
+        for (_, p) in &people {
+            if let Some(i) = p.seat {
+                seats[i] = json!({ "name": p.name, "uid": p.uid, "sid": if p.live { p.sid.clone() } else { None } });
+            }
+        }
+        self.send(json!({ "t": "state", "seats": seats, "count": people.len() }), skip);
+        let room = self.state.get_websockets().first().map(|w| person(w).room);
+        if let (Some(room), Ok(dir)) = (room, directory(&self.env)) {
+            let url = format!("https://dir/internal/count?room={}&n={}", uuid_safe(&room), people.len());
+            let _ = dir.fetch_with_str(&url).await;
+        }
+    }
+
+    async fn cloudflare(&self, url: String, key: &str, method: Method, body: Option<Value>) -> Result<Value> {
+        let headers = Headers::new();
+        headers.set("Authorization", &format!("Bearer {}", self.env.secret(key)?.to_string()))?;
+        headers.set("Content-Type", "application/json")?;
+        let mut init = RequestInit::new();
+        init.with_method(method).with_headers(headers);
+        if let Some(b) = body {
+            init.with_body(Some(b.to_string().into()));
+        }
+        let mut res = Fetch::Request(Request::new_with_init(&url, &init)?).send().await?;
+        let data: Value = res.json().await?;
+        let error = data["errorCode"].as_str().or_else(|| data["tracks"][0]["errorCode"].as_str());
+        if res.status_code() >= 300 || error.is_some() {
+            return Err(Error::RustError(error.map(String::from).unwrap_or_else(|| format!("Cloudflare {}", res.status_code()))));
+        }
+        Ok(data)
+    }
+
+    async fn sfu(&self, path: &str, method: Method, body: Option<Value>) -> Result<Value> {
+        let app = self.env.secret("SFU_APP_ID")?.to_string();
+        self.cloudflare(format!("{RTC}/apps/{app}{path}"), "SFU_APP_TOKEN", method, body).await
+    }
+
+    async fn new_session(&self) -> Result<String> {
+        let data = self.sfu("/sessions/new", Method::Post, None).await?;
+        data["sessionId"].as_str().map(String::from).ok_or_else(|| Error::RustError("No session".into()))
+    }
+
+    async fn publish(&self, m: &Value) -> Result<(String, Value)> {
+        let sid = self.new_session().await?;
+        let body = json!({
+            "sessionDescription": { "type": "offer", "sdp": m["sdp"] },
+            "tracks": [{ "location": "local", "mid": m["mid"], "trackName": "mic" }],
+        });
+        let data = self.sfu(&format!("/sessions/{sid}/tracks/new"), Method::Post, Some(body)).await?;
+        Ok((sid, data["sessionDescription"].clone()))
+    }
+
+    async fn handle(&self, ws: &WebSocket, m: &Value) -> Result<Value> {
+        let mut me = person(ws);
+        match m["t"].as_str().unwrap_or("") {
+            "ice" => {
+                let id = self.env.secret("TURN_KEY_ID")?.to_string();
+                let url = format!("{RTC}/turn/keys/{id}/credentials/generate-ice-servers");
+                return self.cloudflare(url, "TURN_KEY_API_TOKEN", Method::Post, Some(json!({ "ttl": 86400 }))).await;
+            }
+            "chat" => {
+                let text = cut(m["text"].as_str().unwrap_or(""), 200);
+                self.send(json!({ "t": "chat", "name": me.name, "text": text }), None);
+            }
+            "push" => {
+                let seat = m["seat"].as_u64().map(|s| s as usize).filter(|s| *s < SEATS);
+                let Some(seat) = seat else { return Err(Error::RustError("Invalid seat".into())) };
+                if me.seat.is_some() || self.people(Some(&me.id)).iter().any(|(_, p)| p.seat == Some(seat)) {
+                    return Err(Error::RustError("Seat is taken".into()));
+                }
+                me.seat = Some(seat);
+                me.live = false;
+                ws.serialize_attachment(&me)?;
+                let result = self.publish(m).await;
+                let mut me = person(ws);
+                match &result {
+                    Ok((sid, _)) => me.sid = Some(sid.clone()),
+                    Err(_) => me.seat = None,
+                }
+                ws.serialize_attachment(&me)?;
+                self.broadcast_state(None).await;
+                let (sid, answer) = result?;
+                return Ok(json!({ "sid": sid, "answer": answer }));
+            }
+            t @ ("live" | "leave") => {
+                if t == "live" {
+                    me.live = me.seat.is_some();
+                } else {
+                    me.seat = None;
+                    me.sid = None;
+                    me.live = false;
+                }
+                ws.serialize_attachment(&me)?;
+                self.broadcast_state(None).await;
+            }
+            "pull" => {
+                let sid = m["sid"].as_str().unwrap_or("");
+                if !self.people(Some(&me.id)).iter().any(|(_, p)| p.live && p.sid.as_deref() == Some(sid)) {
+                    return Err(Error::RustError("Speaker not found".into()));
+                }
+                let pull = match me.pull {
+                    Some(p) => p,
+                    None => {
+                        let p = self.new_session().await?;
+                        let mut me = person(ws);
+                        me.pull = Some(p.clone());
+                        ws.serialize_attachment(&me)?;
+                        p
+                    }
+                };
+                let body = json!({ "tracks": [{ "location": "remote", "sessionId": sid, "trackName": "mic" }] });
+                let data = self.sfu(&format!("/sessions/{pull}/tracks/new"), Method::Post, Some(body)).await?;
+                return Ok(json!({ "offer": data["sessionDescription"] }));
+            }
+            "answer" => {
+                if let Some(pull) = me.pull {
+                    let body = json!({ "sessionDescription": { "type": "answer", "sdp": m["sdp"] } });
+                    self.sfu(&format!("/sessions/{pull}/renegotiate"), Method::Put, Some(body)).await?;
+                }
+            }
+            "state" => self.broadcast_state(None).await,
+            _ => {}
+        }
+        Ok(json!({}))
+    }
+}
+
+// only ids matter for the directory; strip characters that would break the URL
+fn uuid_safe(room: &str) -> String {
+    room.chars().filter(|c| c.is_ascii_alphanumeric()).collect()
+}
+
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default)]
+struct Profile {
+    username: String,
+    dob: String,
+    country: String,
+    bio: String,
+    photo: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct RoomInfo {
+    id: String,
+    name: String,
+    owner: String,
+    count: f64,
+}
+
+// REST API: profiles, photos and the public room list
+#[durable_object]
+pub struct Directory {
+    state: State,
+}
+
+impl Directory {
+    async fn write<T: Serialize>(&self, key: String, value: &T) -> Result<()> {
+        self.state.storage().put(&key, serde_json::to_string(value)?).await
+    }
+
+    async fn load<T: serde::de::DeserializeOwned>(&self, key: String) -> Option<T> {
+        let text: String = self.state.storage().get(&key).await.ok().flatten()?;
+        serde_json::from_str(&text).ok()
+    }
+}
+
+impl DurableObject for Directory {
+    fn new(state: State, _env: Env) -> Self {
+        Self { state }
+    }
+
+    async fn fetch(&self, mut req: Request) -> Result<Response> {
+        let url = req.url()?;
+        let path = url.path().to_string();
+        let method = req.method();
+        if path == "/internal/user" {
+            let uid = query(&url, "uid").unwrap_or_default();
+            return Response::from_json(&self.load::<Profile>(format!("user:{uid}")).await);
+        }
+        if path == "/internal/count" {
+            let key = format!("room:{}", query(&url, "room").unwrap_or_default());
+            if let Some(mut room) = self.load::<RoomInfo>(key.clone()).await {
+                room.count = query(&url, "n").and_then(|n| n.parse().ok()).unwrap_or(0.0);
+                self.write(key, &room).await?;
+            }
+            return Response::ok("");
+        }
+        if let Some(uid) = path.strip_prefix("/api/avatar/") {
+            let photo = self.load::<Profile>(format!("user:{uid}")).await.and_then(|p| p.photo);
+            let Some(bytes) = photo.and_then(|p| STANDARD.decode(p).ok()) else { return Response::error("No photo", 404) };
+            let res = Response::from_bytes(bytes)?;
+            res.headers().clone().set("Content-Type", "image/jpeg")?;
+            return Ok(res);
+        }
+        if path == "/api/register" && method == Method::Post {
+            return Response::from_json(&json!({ "token": uuid::Uuid::new_v4().to_string() }));
+        }
+        if path == "/api/rooms" && method == Method::Get {
+            let map = self.state.storage().list_with_options(ListOptions::new().prefix("room:")).await?;
+            let mut rooms = Vec::new();
+            for key in map.keys() {
+                if let Some(k) = key?.as_string() {
+                    if let Some(room) = self.load::<RoomInfo>(k).await {
+                        rooms.push(room);
+                    }
+                }
+            }
+            rooms.sort_by(|a, b| b.count.total_cmp(&a.count));
+            rooms.truncate(100);
+            return Response::from_json(&rooms);
+        }
+        let Some(token) = req.headers().get("Authorization")?.and_then(|h| h.strip_prefix("Bearer ").map(String::from)) else {
+            return fail("Not allowed", 401);
+        };
+        if token.is_empty() {
+            return fail("Not allowed", 401);
+        }
+        let uid = uid_of(&token);
+        let old = self.load::<Profile>(format!("user:{uid}")).await;
+        if path == "/api/me" && method == Method::Get {
+            let p = old.unwrap_or_default();
+            return Response::from_json(&json!({ "uid": uid, "username": p.username, "dob": p.dob, "country": p.country, "bio": p.bio }));
+        }
+        let body: Value = req.json().await.unwrap_or_default();
+        let field = |k: &str, n: usize| cut(body[k].as_str().unwrap_or(""), n);
+        if path == "/api/me" && method == Method::Put {
+            let photo = body["photo"].as_str().filter(|p| p.len() <= 90_000).map(String::from);
+            let profile = Profile {
+                username: field("username", 20),
+                dob: field("dob", 10),
+                country: field("country", 40),
+                bio: field("bio", 150),
+                photo: photo.or(old.and_then(|p| p.photo)),
+            };
+            if profile.username.is_empty() {
+                return fail("Username is required", 400);
+            }
+            self.write(format!("user:{uid}"), &profile).await?;
+            return Response::from_json(&json!({ "uid": uid }));
+        }
+        if path == "/api/rooms" && method == Method::Post {
+            let Some(user) = old else { return fail("Save your profile first", 400) };
+            let count = self.load::<RoomInfo>(format!("room:{uid}")).await.map_or(0.0, |r| r.count);
+            let mut name = field("name", 30);
+            if name.is_empty() {
+                name = format!("{}'s room", user.username);
+            }
+            let room = RoomInfo { id: uid.clone(), name, owner: user.username, count };
+            self.write(format!("room:{uid}"), &room).await?;
+            return Response::from_json(&room);
+        }
+        Response::error("Not found", 404)
+    }
+}
