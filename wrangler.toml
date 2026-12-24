@@ -1,8 +1,11 @@
 name = "zeb-voice"
-main = "worker.js"
+main = "build/index.js"
 compatibility_date = "2026-12-01"
 workers_dev = true
 preview_urls = false
+
+[build]
+command = "cargo install -q worker-build && worker-build --release"
 
 [[durable_objects.bindings]]
 name = "ROOM"
@@ -11,3 +14,11 @@ class_name = "Room"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Room"]
+
+[[durable_objects.bindings]]
+name = "DIR"
+class_name = "Directory"
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["Directory"]
