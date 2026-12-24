@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, FlatList, Image, ImageBackground, Modal, PermissionsAndroid, Pressable, ScrollView, StatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, BackHandler, FlatList, Image, ImageBackground, Modal, PermissionsAndroid, Pressable, ScrollView, StatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import * as ImagePicker from 'expo-image-picker';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { mediaDevices, MediaStream, RTCPeerConnection } from 'react-native-webrtc';
+import { Page, soon } from './screens';
+import { C } from './theme';
+import { RoomBackground } from './RoomBackground';
 
 const URL_ = 'https://zeb-voice.03440512068j.workers.dev';
-const BACKGROUNDS = [require('./assets/bg1.jpg'), require('./assets/bg2.jpg'), require('./assets/bg3.jpg')];
+const BACKGROUNDS = [null, require('./assets/bg1.jpg'), require('./assets/bg2.jpg'), require('./assets/bg3.jpg')];
 const FLAGS: Record<string, string> = { Pakistan: '🇵🇰', India: '🇮🇳', Bangladesh: '🇧🇩', 'Saudi Arabia': '🇸🇦', UAE: '🇦🇪', UK: '🇬🇧', USA: '🇺🇸' };
 type Room = { id: string; name: string; owner: string; count: number; country?: string; background?: number; seats?: number };
 type Seat = { name: string; uid: string | null; sid: string | null } | null;
@@ -33,7 +36,7 @@ function Button({ title, onPress }: { title: string; onPress: () => void }) {
   return <Pressable style={s.button} onPress={onPress}><Text style={s.bold}>{title}</Text></Pressable>;
 }
 function Field(p: React.ComponentProps<typeof TextInput>) {
-  return <TextInput style={s.input} placeholderTextColor="#b9a9c9" {...p} />;
+  return <TextInput style={s.input} placeholderTextColor="#9fc4b0" {...p} />;
 }
 function Choices<T extends string | number>({ items, value, onPick }: { items: T[]; value?: T; onPick: (v: T) => void }) {
   return (
@@ -46,7 +49,8 @@ function Choices<T extends string | number>({ items, value, onPick }: { items: T
 export default function App() {
   const [token, setToken] = useState('');
   const [me, setMe] = useState<Profile>({});
-  const [tab, setTab] = useState<'home' | 'profile'>('home');
+  const [tab, setTab] = useState('Home');
+  const [sub, setSub] = useState('Popular');
   const [rooms, setRooms] = useState<Room[]>([]);
   const [room, setRoom] = useState<Room | null>(null);
   const [photo, setPhoto] = useState<string>();
@@ -62,17 +66,26 @@ export default function App() {
       }
       const profile = await api('/api/me', t);
       setMe(profile); setToken(t);
-      if (!profile.username) setTab('profile');
+      if (!profile.username) setTab('Edit');
     })().catch(fail);
   }, []);
   useEffect(() => { if (token && !room) load(); }, [token, room, tab]);
 
+  const main = ['Home', 'Games', 'Explore', 'Message', 'Profile'];
+  useEffect(() => {
+    const h = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (room || tab === 'Home') return false;
+      setTab(main.includes(tab) ? 'Home' : 'Profile'); return true;
+    });
+    return () => h.remove();
+  }, [tab, room]);
+
   const save = async () => {
     await api('/api/me', token, 'PUT', { ...me, photo });
-    setMe(await api('/api/me', token)); setPhoto(undefined); setVersion(Date.now()); setTab('home');
+    setMe(await api('/api/me', token)); setPhoto(undefined); setVersion(Date.now()); setTab('Profile');
   };
   const myRoom = async () => {
-    if (!me.username) return setTab('profile');
+    if (!me.username) return setTab('Edit');
     setRoom(await api('/api/rooms', token, 'POST', {}));
   };
 
@@ -80,24 +93,65 @@ export default function App() {
   return (
     <View style={s.screen}>
       <StatusBar barStyle="light-content" />
-      <Text style={s.heading}>{tab === 'home' ? 'Popular' : 'Profile'}</Text>
-      {tab === 'home' ? (
+      {tab === 'Home' ? (
         <View style={{ flex: 1 }}>
+          <View style={s.header}>
+            <Text style={[s.heading, { flex: 1 }]}>Zeb Voice 🇵🇰</Text>
+            <Pressable onPress={() => setTab('Search')}><Text style={s.icon}>🔍</Text></Pressable>
+          </View>
+          <View style={s.header}>
+            {[['Rank', '🏆'], ['CP', '💞'], ['Family', '🛡️']].map(([n, i]) => (
+              <Pressable key={n} style={s.top} onPress={() => setTab(n)}><Text style={s.icon}>{i}</Text><Text style={s.bold}>{n}</Text></Pressable>
+            ))}
+          </View>
+          <View style={s.bar}>
+            {['Recent', 'Following', 'Popular', 'Events'].map((n) => (
+              <Pressable key={n} style={s.sub} onPress={() => setSub(n)}><Text style={sub === n ? s.active : s.dim}>{n}</Text></Pressable>
+            ))}
+          </View>
+          {sub === 'Following' || sub === 'Events' ? <Page name={sub} /> : (
           <FlatList
-            data={rooms} numColumns={3} keyExtractor={(r) => r.id} refreshing={false} onRefresh={load}
+            data={sub === 'Popular' ? [...rooms].sort((x, y) => y.count - x.count) : rooms} numColumns={3} keyExtractor={(r) => r.id} refreshing={false} onRefresh={load}
             ListEmptyComponent={<Text style={s.dim}>No rooms yet. Pull down to refresh.</Text>}
             renderItem={({ item }) => (
-              <Pressable style={s.tile} onPress={() => (me.username ? setRoom(item) : setTab('profile'))}>
+              <Pressable style={s.tile} onPress={() => (me.username ? setRoom(item) : setTab('Edit'))}>
                 <ImageBackground style={s.fill} source={picture('cover', item.id, version)}>
                   <Text style={s.tag}>🎙 {item.count}</Text>
                   <Text style={s.tag} numberOfLines={1}>{FLAGS[item.country || ''] || '🌍'} {item.name}</Text>
                 </ImageBackground>
               </Pressable>
             )}
-          />
+          />)}
           <Pressable style={s.floating} onPress={() => myRoom().catch(fail)}><Text style={s.bold}>🎙 Your room</Text></Pressable>
         </View>
-      ) : (
+      ) : tab === 'Profile' ? (
+        <ScrollView>
+          <View style={s.header}>
+            <Image style={s.avatar} source={picture('avatar', me.uid || '', version)} />
+            <Text style={[s.heading, { flex: 1 }]}>{me.username || 'Guest'}</Text>
+            <Button title="Edit" onPress={() => setTab('Edit')} />
+          </View>
+          <View style={s.bar}>
+            {['Contributed', 'Following', 'Followers', 'Visitors'].map((n) => (
+              <Pressable key={n} style={s.center} onPress={soon}><Text style={s.bold}>0</Text><Text style={s.dim}>{n}</Text></Pressable>
+            ))}
+          </View>
+          <View style={s.header}>
+            {['Coins', 'VIP/SVIP'].map((n) => <Pressable key={n} style={s.top} onPress={() => setTab(n)}><Text style={s.active}>{n === 'Coins' ? '🪙 ' : '👑 '}{n}</Text></Pressable>)}
+          </View>
+          {[['My Center', '👨‍👩‍👧 Family,🏆 Rank,🏪 Store,🎒 Backpack,🚀 Level,🎖️ Medal Wall,🎁 Reward,❤️ Couple'], ['More', '⚙️ Settings,💌 Invite,📈 Live data,📊 Data Center']].map(([title, items]) => (
+            <View key={title} style={s.panel}>
+              <Text style={s.active}>{title}</Text>
+              <View style={s.grid}>
+                {items.split(',').map((item) => {
+                  const cut = item.indexOf(' '), name = item.slice(cut + 1);
+                  return <Pressable key={name} style={s.cell} onPress={() => setTab(name)}><Text style={s.icon}>{item.slice(0, cut)}</Text><Text style={s.text}>{name}</Text></Pressable>;
+                })}
+              </View>
+            </View>
+          ))}
+        </ScrollView>
+      ) : tab === 'Edit' ? (
         <ScrollView keyboardShouldPersistTaps="handled">
           <Pressable style={s.center} onPress={() => pickImage().then((p) => p && setPhoto(p)).catch(fail)}>
             <Image style={s.avatar} source={photo ? { uri: `data:image/jpeg;base64,${photo}` } : picture('avatar', me.uid || '', version)} />
@@ -109,13 +163,23 @@ export default function App() {
           <Choices items={[...Object.keys(FLAGS), 'Other']} value={me.country} onPick={(country) => setMe({ ...me, country })} />
           <Button title="Save profile" onPress={() => save().catch(fail)} />
         </ScrollView>
+      ) : (
+        <View style={{ flex: 1 }}>
+          <Text style={s.heading}>{tab}</Text>
+          <Page name={tab} />
+        </View>
       )}
-      <View style={s.bar}>
-        <Button title="🏠 Home" onPress={() => setTab('home')} />
-        <Button title="👤 Profile" onPress={() => setTab('profile')} />
+      <View style={s.nav}>
+        {['🏠', '🎮', '🧭', '💬', '👤'].map((icon, n) => (
+          <Pressable key={main[n]} style={s.center} onPress={() => setTab(main[n])}><Text style={s.icon}>{icon}</Text><Text style={tab === main[n] ? s.active : s.dim}>{main[n]}</Text></Pressable>
+        ))}
       </View>
     </View>
   );
+}
+
+function RoomFrame({ image, children }: { image: number | null; children: React.ReactNode }) {
+  return image ? <ImageBackground style={s.fill} source={image}>{children}</ImageBackground> : <RoomBackground style={s.fill}>{children}</RoomBackground>;
 }
 
 function RoomScreen({ room, token, owner, onExit }: { room: Room; token: string; owner: boolean; onExit: () => void }) {
@@ -212,7 +276,7 @@ function RoomScreen({ room, token, owner, onExit }: { room: Room; token: string;
   };
 
   return (
-    <ImageBackground style={s.fill} source={BACKGROUNDS[info.background || 0]}>
+    <RoomFrame image={BACKGROUNDS[info.background || 0]}>
       <View style={s.shade}>
         <View style={s.header}>
           <Image style={s.cover} source={picture('cover', info.id, version)} />
@@ -253,7 +317,7 @@ function RoomScreen({ room, token, owner, onExit }: { room: Room; token: string;
             <Text style={s.text}>Background</Text>
             <View style={s.wrap}>
               {BACKGROUNDS.map((b, i) => (
-                <Pressable key={i} onPress={() => setEdit({ ...edit, background: i })}><Image source={b} style={[s.thumb, (edit.background || 0) === i && s.chosen]} /></Pressable>
+                <Pressable key={i} onPress={() => setEdit({ ...edit, background: i })}>{b ? <Image source={b} style={[s.thumb, (edit.background || 0) === i && s.chosen]} /> : <RoomBackground style={[s.thumb, (edit.background || 0) === i ? s.chosen : {}]} />}</Pressable>
               ))}
             </View>
             <Text style={s.text}>Mic seats</Text>
@@ -263,35 +327,43 @@ function RoomScreen({ room, token, owner, onExit }: { room: Room; token: string;
           </View>
         )}
       </Modal>
-    </ImageBackground>
+    </RoomFrame>
   );
 }
 
 const s = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#171a3a', paddingTop: 44, paddingHorizontal: 10, paddingBottom: 28 },
-  shade: { flex: 1, backgroundColor: 'rgba(20,8,30,0.45)', paddingTop: 44, paddingHorizontal: 10, paddingBottom: 28 },
+  screen: { flex: 1, backgroundColor: '#04231a', paddingTop: 44, paddingHorizontal: 10, paddingBottom: 28 },
+  shade: { flex: 1, backgroundColor: 'rgba(2,20,14,0.25)', paddingTop: 44, paddingHorizontal: 10, paddingBottom: 28 },
   fill: { flex: 1, justifyContent: 'space-between' },
-  heading: { color: '#ffb6d5', fontSize: 22, fontWeight: '700', marginBottom: 8 },
-  text: { color: '#fff' }, bold: { color: '#fff', fontWeight: '700' }, dim: { color: '#d6c6e4' }, name: { color: '#ff9ac1', fontWeight: '700' },
-  input: { backgroundColor: 'rgba(90,50,90,0.75)', color: '#fff', borderRadius: 22, paddingHorizontal: 16, paddingVertical: 10, marginVertical: 4 },
-  button: { backgroundColor: '#a5286a', borderRadius: 22, paddingHorizontal: 16, paddingVertical: 10, margin: 3, alignItems: 'center' },
+  heading: { color: '#e7b84b', fontSize: 22, fontWeight: '700', marginBottom: 8 },
+  text: { color: '#fff' }, bold: { color: '#fff', fontWeight: '700' }, dim: { color: '#9fc4b0' }, name: { color: '#e7b84b', fontWeight: '700' },
+  input: { backgroundColor: 'rgba(11,59,42,0.85)', color: '#fff', borderRadius: 22, paddingHorizontal: 16, paddingVertical: 10, marginVertical: 4 },
+  button: { backgroundColor: '#0f7a45', borderRadius: 22, paddingHorizontal: 16, paddingVertical: 10, margin: 3, alignItems: 'center' },
   wrap: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', marginVertical: 8 },
-  chip: { borderWidth: 1, borderColor: '#7a4a8a', borderRadius: 18, paddingHorizontal: 12, paddingVertical: 8, margin: 4 },
-  selected: { backgroundColor: '#a5286a' },
-  tile: { width: '31.8%', aspectRatio: 1, margin: '0.75%', borderRadius: 14, borderWidth: 2, borderColor: '#b45cff', overflow: 'hidden', backgroundColor: '#3a2860' },
+  chip: { borderWidth: 1, borderColor: '#2f7a58', borderRadius: 18, paddingHorizontal: 12, paddingVertical: 8, margin: 4 },
+  selected: { backgroundColor: '#0f7a45' },
+  tile: { width: '31.8%', aspectRatio: 1, margin: '0.75%', borderRadius: 14, borderWidth: 2, borderColor: '#e7b84b', overflow: 'hidden', backgroundColor: '#0b3b2a' },
   tag: { color: '#fff', backgroundColor: 'rgba(0,0,0,0.5)', alignSelf: 'flex-start', borderRadius: 8, paddingHorizontal: 6, margin: 4 },
-  floating: { position: 'absolute', right: 8, bottom: 12, backgroundColor: '#c02a6e', borderRadius: 28, padding: 16 },
+  floating: { position: 'absolute', right: 8, bottom: 12, backgroundColor: '#0f7a45', borderRadius: 28, padding: 16 },
   header: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  cover: { width: 48, height: 48, borderRadius: 12, backgroundColor: '#3a2860' },
+  cover: { width: 48, height: 48, borderRadius: 12, backgroundColor: '#0b3b2a' },
   seat: { width: '25%', alignItems: 'center', marginBottom: 10 },
-  circle: { width: 62, height: 62, borderRadius: 31, borderWidth: 2, borderColor: '#d98ab0', backgroundColor: 'rgba(70,35,70,0.8)', alignItems: 'center', justifyContent: 'center' },
-  heart: { color: '#ffb6d5', fontSize: 28 },
-  avatar: { width: 58, height: 58, borderRadius: 29, backgroundColor: '#3a2860' },
+  circle: { width: 62, height: 62, borderRadius: 31, borderWidth: 2, borderColor: '#e7b84b', backgroundColor: 'rgba(4,50,35,0.8)', alignItems: 'center', justifyContent: 'center' },
+  heart: { color: '#e7b84b', fontSize: 28 },
+  avatar: { width: 58, height: 58, borderRadius: 29, backgroundColor: '#0b3b2a' },
   small: { width: 30, height: 30, borderRadius: 15 },
   line: { flexDirection: 'row', gap: 8, alignItems: 'center', alignSelf: 'flex-start', backgroundColor: 'rgba(0,0,0,0.4)', borderRadius: 12, padding: 8, marginTop: 6 },
   bar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around' },
   center: { alignItems: 'center', margin: 8 },
-  sheet: { marginTop: 'auto', backgroundColor: '#24163c', padding: 18, paddingBottom: 36, borderTopLeftRadius: 24, borderTopRightRadius: 24 },
-  thumb: { width: 92, height: 92, borderRadius: 12, margin: 4 },
-  chosen: { borderWidth: 3, borderColor: '#ffb6d5' },
+  sheet: { marginTop: 'auto', backgroundColor: '#062d20', padding: 18, paddingBottom: 36, borderTopLeftRadius: 24, borderTopRightRadius: 24 },
+  thumb: { width: 70, height: 124, borderRadius: 12, margin: 4 },
+  icon: { fontSize: 24, textAlign: 'center' },
+  top: { flex: 1, alignItems: 'center', backgroundColor: C.card, borderColor: C.gold, borderWidth: 1, borderRadius: 14, padding: 12, marginBottom: 6 },
+  sub: { paddingVertical: 10, paddingHorizontal: 8 },
+  active: { color: C.gold, fontWeight: '700' },
+  panel: { backgroundColor: C.card, borderRadius: 20, padding: 14, marginTop: 10 },
+  grid: { flexDirection: 'row', flexWrap: 'wrap' },
+  cell: { width: '25%', alignItems: 'center', marginTop: 14 },
+  nav: { flexDirection: 'row', justifyContent: 'space-around', borderTopWidth: 1, borderColor: C.gold },
+  chosen: { borderWidth: 3, borderColor: '#e7b84b' },
 });

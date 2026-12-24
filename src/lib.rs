@@ -446,7 +446,7 @@ impl DurableObject for Directory {
                 country: user.country,
                 count: prev.count,
                 seats: seats.unwrap_or(if prev.seats == 0 { 8 } else { prev.seats }),
-                background: body["background"].as_u64().map_or(prev.background, |n| n.min(2) as u8),
+                background: body["background"].as_u64().map_or(prev.background, |n| n.min(3) as u8),
             };
             if let Some(image) = body["image"].as_str().filter(|i| i.len() <= 90_000) {
                 self.write(format!("cover:{uid}"), &image).await?;
