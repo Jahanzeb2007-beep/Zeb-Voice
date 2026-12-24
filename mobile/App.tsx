@@ -7,6 +7,7 @@ import { mediaDevices, MediaStream, RTCPeerConnection } from 'react-native-webrt
 import { Page, soon } from './screens';
 import { C } from './theme';
 import { FamilyScreen } from './family';
+import { Tasks } from './familyhome';
 import { RoomBackground } from './RoomBackground';
 
 const URL_ = 'https://zeb-voice.03440512068j.workers.dev';
@@ -15,7 +16,7 @@ const FLAGS: Record<string, string> = { Pakistan: '🇵🇰', India: '🇮🇳',
 type Room = { id: string; name: string; owner: string; count: number; country?: string; background?: number; seats?: number };
 type Seat = { name: string; uid: string | null; sid: string | null } | null;
 type Member = { id: string; name: string; uid: string | null };
-type Profile = { uid?: string; username?: string; dob?: string; country?: string; bio?: string };
+type Profile = { uid?: string; username?: string; dob?: string; country?: string; bio?: string; family?: string };
 type Line = { key: number; name: string; uid: string | null; text: string };
 
 async function api(path: string, token: string, method = 'GET', body?: object) {
@@ -71,6 +72,7 @@ export default function App() {
     })().catch(fail);
   }, []);
   useEffect(() => { if (token && !room) load(); }, [token, room, tab]);
+  useEffect(() => { if (token && tab === 'Profile') api('/api/me', token).then(setMe).catch(fail); }, [tab]);
 
   const main = ['Home', 'Games', 'Explore', 'Message', 'Profile'];
   useEffect(() => {
@@ -129,7 +131,7 @@ export default function App() {
         <ScrollView>
           <View style={s.header}>
             <Image style={s.avatar} source={picture('avatar', me.uid || '', version)} />
-            <Text style={[s.heading, { flex: 1 }]}>{me.username || 'Guest'}</Text>
+            <Text style={[s.heading, { flex: 1 }]}>{me.username || 'Guest'}{me.family ? `  【${me.family}】` : ''}</Text>
             <Button title="Edit" onPress={() => setTab('Edit')} />
           </View>
           <View style={s.bar}>
@@ -164,12 +166,15 @@ export default function App() {
           <Choices items={[...Object.keys(FLAGS), 'Other']} value={me.country} onPick={(country) => setMe({ ...me, country })} />
           <Button title="Save profile" onPress={() => save().catch(fail)} />
         </ScrollView>
+      ) : tab === 'Reward' ? (
+        <Tasks request={(path, method, body) => api(path, token, method, body)} />
       ) : tab === 'Family' ? (
         <FamilyScreen
           uid={me.username ? me.uid || '' : ''}
           request={(path, method, body) => api(path, token, method, body)}
           cover={(id) => ({ uri: `${URL_}/api/family-cover/${id}?v=${version}` })}
           pick={pickImage}
+          onOpen={setTab}
           onBack={() => setTab('Profile')}
           needProfile={() => setTab('Edit')}
         />

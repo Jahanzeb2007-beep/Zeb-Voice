@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Animated, Easing, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { C } from './theme';
+import { FamilyHome } from './familyhome';
 
 type Family = { id: string; name: string; notice: string; members: number; weekly: number; monthly: number };
-type Data = { list: Family[]; mine: string | null; coins: number; cost: number };
+type Data = { list: Family[]; mine: string | null; home: any; applied: string[]; coins: number; cost: number };
 type Props = {
   uid: string;
   request: (path: string, method?: string, body?: object) => Promise<any>;
@@ -11,12 +12,12 @@ type Props = {
   pick: () => Promise<string | undefined>;
   onBack: () => void;
   needProfile: () => void;
+  onOpen: (tab: string) => void;
 };
 
 const FRAMES = [require('./assets/frame1.png'), require('./assets/frame2.png'), require('./assets/frame3.png')];
 const fail = (e: any) => Alert.alert('Problem', String(e.message || e));
 const score = (n: number) => `${(n / 1e6).toFixed(2).replace(/\.?0+$/, '')}M`;
-const info = (f: Family) => Alert.alert(f.name, `${f.notice || 'No announcement'}\n\nMembers: ${f.members}`);
 
 function useLoop(duration: number) {
   const value = useRef(new Animated.Value(0)).current;
@@ -32,7 +33,7 @@ function Cover({ uri, style }: { uri: { uri: string }; style: any }) {
   return <View style={[s.cover, style]}><Text style={s.coverIcon}>🛡️</Text><Image style={StyleSheet.absoluteFill} source={uri} /></View>;
 }
 
-function Top({ rank, family, points, cover }: { rank: 1 | 2 | 3; family?: Family; points: number; cover: Props['cover'] }) {
+function Top({ rank, family, points, cover, info }: { info: (f: Family) => void; rank: 1 | 2 | 3; family?: Family; points: number; cover: Props['cover'] }) {
   const spin = useLoop(9000);
   const wave = useLoop(2600 + rank * 300);
   const width = rank === 1 ? 128 : 108;
@@ -66,7 +67,7 @@ function Top({ rank, family, points, cover }: { rank: 1 | 2 | 3; family?: Family
   );
 }
 
-export function FamilyScreen({ uid, request, cover, pick, onBack, needProfile }: Props) {
+export function FamilyScreen({ uid, request, cover, pick, onBack, needProfile, onOpen }: Props) {
   const [data, setData] = useState<Data>();
   const [period, setPeriod] = useState<'weekly' | 'monthly'>('weekly');
   const [creating, setCreating] = useState(false);
@@ -74,6 +75,8 @@ export function FamilyScreen({ uid, request, cover, pick, onBack, needProfile }:
   const [notice, setNotice] = useState('');
   const [image, setImage] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const [tag, setTag] = useState('');
+  const [ranking, setRanking] = useState(false);
 
   const load = () => request('/api/families').then(setData).catch(fail);
   useEffect(() => { load(); }, []);
@@ -82,9 +85,13 @@ export function FamilyScreen({ uid, request, cover, pick, onBack, needProfile }:
   const mine = ranked.find((f) => f.id === data?.mine);
   const cost = data?.cost ?? 100000;
 
+  const apply = (f: Family) => request('/api/family/act', 'POST', { action: 'apply', family: f.id }).then(load).catch(fail);
+  const info = (f: Family) => Alert.alert(f.name, `${f.notice || 'No announcement'}\n\nMembers: ${f.members}`,
+    mine || data?.applied.includes(f.id) ? [{ text: 'OK' }] : [{ text: 'Cancel' }, { text: 'Apply', onPress: () => (uid ? apply(f) : needProfile()) }]);
+
   const open = () => {
     if (!uid) return needProfile();
-    if (mine) return info(mine);
+    if (mine) return setRanking(false);
     setCreating(true);
   };
   const create = async () => {
@@ -92,7 +99,7 @@ export function FamilyScreen({ uid, request, cover, pick, onBack, needProfile }:
     if ((data?.coins ?? 0) < cost) return Alert.alert('Coins kam hain', `${cost} coins chahiye. Aap ke paas ${data?.coins ?? 0} hain.`);
     setBusy(true);
     try {
-      await request('/api/families', 'POST', { name, notice, image });
+      await request('/api/families', 'POST', { name, notice, image, tag });
       setCreating(false); setName(''); setNotice(''); setImage(undefined);
       await load();
     } catch (e) { fail(e); }
@@ -107,6 +114,8 @@ export function FamilyScreen({ uid, request, cover, pick, onBack, needProfile }:
     </View>
   );
 
+  if (data?.home && !ranking) return <FamilyHome key={data.home.id} uid={uid} request={request} onOpen={onOpen} onBack={onBack} onRanking={() => setRanking(true)} reload={load} home={data.home} />;
+
   if (creating) return (
     <View style={s.full}>
       {header('Create Family', () => setCreating(false))}
@@ -120,6 +129,8 @@ export function FamilyScreen({ uid, request, cover, pick, onBack, needProfile }:
           <TextInput style={s.input} value={name} onChangeText={setName} maxLength={20} placeholder="Create a name for your family" placeholderTextColor={C.dim} />
           <Text style={s.count}>{name.length}/20</Text>
         </View>
+        <Text style={s.label}>Family Tag</Text>
+        <View style={s.box}><TextInput style={s.input} value={tag} onChangeText={setTag} maxLength={10} placeholder="e.g. PAKISTAN" placeholderTextColor={C.dim} /></View>
         <Text style={s.label}>Family Announcement</Text>
         <View style={s.box}>
           <TextInput style={[s.input, s.tall]} value={notice} onChangeText={setNotice} maxLength={100} multiline placeholder="Input an announcement for your family" placeholderTextColor={C.dim} />
@@ -143,13 +154,14 @@ export function FamilyScreen({ uid, request, cover, pick, onBack, needProfile }:
       </View>
       <ScrollView contentContainerStyle={{ paddingBottom: 12 }}>
         <View style={s.podium}>
-          {([2, 1, 3] as const).map((rank) => <Top key={rank} rank={rank} family={ranked[rank - 1]} points={ranked[rank - 1]?.[period] || 0} cover={cover} />)}
+          {([2, 1, 3] as const).map((rank) => <Top key={rank} rank={rank} family={ranked[rank - 1]} points={ranked[rank - 1]?.[period] || 0} cover={cover} info={info} />)}
         </View>
-        {ranked.slice(3).map((f, i) => (
+        {ranked.map((f, i) => (
           <Pressable key={f.id} style={s.row} onPress={() => info(f)}>
-            <View style={s.number}><Text style={s.white}>{i + 4}</Text></View>
+            <View style={s.number}><Text style={s.white}>{i + 1}</Text></View>
             <Cover uri={cover(f.id)} style={s.avatar} />
             <Text style={[s.white, { flex: 1, fontSize: 16 }]} numberOfLines={1}>{f.name}</Text>
+            {!mine && <Pressable style={s.points} onPress={() => (uid ? apply(f) : needProfile())}><Text style={s.pointsText}>{data?.applied.includes(f.id) ? 'Applied' : 'Apply'}</Text></Pressable>}
             <View style={s.points}><Text style={s.pointsText}>{score(f[period])}</Text></View>
           </Pressable>
         ))}

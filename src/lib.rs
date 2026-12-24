@@ -8,6 +8,7 @@ const RTC: &str = "https://rtc.live.cloudflare.com/v1";
 const PAGE: &str = include_str!("../index.html");
 const SEATS: usize = 12; // web page and unlisted rooms
 const MAX_PEOPLE: usize = 100;
+mod family;
 const FAMILY_COST: u64 = 100_000;
 // TESTING ONLY: coins every user starts with, until a real wallet exists. Set to 0 before launch.
 const START_COINS: u64 = 100_000;
@@ -54,6 +55,7 @@ struct Person {
     seat: Option<usize>,
     sid: Option<String>,
     live: bool,
+    since: u64,
     pull: Option<String>,
 }
 
@@ -89,12 +91,13 @@ impl DurableObject for Room {
         if let Some(token) = query(&url, "token") {
             let id = uid_of(&token);
             let mut res = directory(&self.env)?.fetch_with_str(&format!("https://dir/internal/user?uid={id}")).await?;
-            if let Some(username) = res.json::<Value>().await?["username"].as_str() {
-                name = username.into();
+            let user = res.json::<Value>().await?;
+            if let Some(username) = user["username"].as_str() {
+                name = match user["tag"].as_str() { Some(t) if !t.is_empty() => format!("{} 【{t}】", cut(username, 20)), _ => username.into() };
                 uid = Some(id);
             }
         }
-        let mut name = cut(&name, 20);
+        let mut name = cut(&name, 34);
         if name.is_empty() {
             name = "Guest".into();
         }
@@ -118,17 +121,31 @@ impl DurableObject for Room {
     }
 
     async fn websocket_close(&self, ws: WebSocket, _code: usize, _reason: String, _clean: bool) -> Result<()> {
+        self.mic_done(&person(&ws)).await;
         self.broadcast_state(Some(&person(&ws).id)).await;
         Ok(())
     }
 
     async fn websocket_error(&self, ws: WebSocket, _error: Error) -> Result<()> {
-        self.broadcast_state(Some(&person(&ws).id)).await;
+        self.mic_done(&person(&ws)).await;
+        let mut gone = person(&ws);
+        gone.since = 0;
+        ws.serialize_attachment(&gone).ok();
+        self.broadcast_state(Some(&gone.id)).await;
         Ok(())
     }
 }
 
 impl Room {
+    async fn mic_done(&self, p: &Person) {
+        let Some(uid) = &p.uid else { return };
+        if p.since == 0 { return; }
+        let ms = Date::now().as_millis().saturating_sub(p.since);
+        if let Ok(dir) = directory(&self.env) {
+            dir.fetch_with_str(&format!("https://dir/internal/mic?uid={uid}&ms={ms}")).await.ok();
+        }
+    }
+
     fn people(&self, skip: Option<&str>) -> Vec<(WebSocket, Person)> {
         self.state
             .get_websockets()
@@ -246,7 +263,10 @@ impl Room {
                 let result = self.publish(m).await;
                 let mut me = person(ws);
                 match &result {
-                    Ok((sid, _)) => me.sid = Some(sid.clone()),
+                    Ok((sid, _)) => {
+                        me.sid = Some(sid.clone());
+                        me.since = Date::now().as_millis();
+                    }
                     Err(_) => me.seat = None,
                 }
                 ws.serialize_attachment(&me)?;
@@ -258,6 +278,8 @@ impl Room {
                 if t == "live" {
                     me.live = me.seat.is_some();
                 } else {
+                    self.mic_done(&me).await;
+                    me.since = 0;
                     me.seat = None;
                     me.sid = None;
                     me.live = false;
@@ -331,6 +353,13 @@ struct RoomInfo {
 #[derive(Serialize, Deserialize, Default)]
 #[serde(default)]
 struct Family {
+    week: u64,
+    month: u64,
+    tag: String,
+    exp: u64,
+    people: Vec<family::Member>,
+    requests: Vec<family::Member>,
+    chat: Vec<family::Msg>,
     id: String,
     name: String,
     notice: String,
@@ -368,7 +397,16 @@ impl DurableObject for Directory {
         let method = req.method();
         if path == "/internal/user" {
             let uid = query(&url, "uid").unwrap_or_default();
-            return Response::from_json(&self.load::<Profile>(format!("user:{uid}")).await);
+            let name = self.load::<Profile>(format!("user:{uid}")).await.map(|p| p.username);
+            let tag = self.family_home(&uid).await.map(|f| f.tag).unwrap_or_default();
+            return Response::from_json(&json!({ "username": name, "tag": tag }));
+        }
+        if path == "/internal/mic" {
+            let key = format!("mic:{}:{}", query(&url, "uid").unwrap_or_default(), family::today());
+            let add: u64 = query(&url, "ms").and_then(|n| n.parse().ok()).unwrap_or(0);
+            let total = self.load::<u64>(key.clone()).await.unwrap_or(0) + add;
+            self.write(key, &total).await?;
+            return Response::from_json(&total);
         }
         if path == "/internal/count" {
             let key = format!("room:{}", query(&url, "room").unwrap_or_default());
@@ -434,14 +472,20 @@ impl DurableObject for Directory {
         let old = self.load::<Profile>(format!("user:{uid}")).await;
         if path == "/api/me" && method == Method::Get {
             let p = old.unwrap_or_default();
-            return Response::from_json(&json!({ "uid": uid, "username": p.username, "dob": p.dob, "country": p.country, "bio": p.bio }));
+            return Response::from_json(&json!({ "uid": uid, "username": p.username, "dob": p.dob, "country": p.country, "bio": p.bio, "family": self.family_home(&uid).await.map(|f| if f.tag.is_empty() { f.name } else { f.tag }) }));
         }
         if path == "/api/families" && method == Method::Get {
             let map = self.state.storage().list_with_options(ListOptions::new().prefix("family:")).await?;
             let mut list = Vec::new();
+            let mut applied = Vec::new();
             for key in map.keys() {
                 if let Some(k) = key?.as_string() {
-                    if let Some(family) = self.load::<Family>(k).await {
+                    if let Some(mut family) = self.load::<Family>(k).await {
+                        if family.requests.iter().any(|r| r.uid == uid) { applied.push(family.id.clone()); }
+                        family::roll(&mut family);
+                        family.requests.clear();
+                        family.chat.clear();
+                        family.people.clear();
                         list.push(family);
                     }
                 }
@@ -449,7 +493,7 @@ impl DurableObject for Directory {
             list.sort_by(|a, b| b.weekly.cmp(&a.weekly));
             let mine = self.load::<String>(format!("myfamily:{uid}")).await;
             let coins = self.load::<u64>(format!("coins:{uid}")).await.unwrap_or(START_COINS);
-            return Response::from_json(&json!({ "list": list, "mine": mine, "coins": coins, "cost": FAMILY_COST }));
+            return Response::from_json(&json!({ "list": list, "mine": mine, "coins": coins, "cost": FAMILY_COST, "applied": applied, "home": self.family_home(&uid).await }));
         }
         let body: Value = req.json().await.unwrap_or_default();
         let field = |k: &str, n: usize| cut(body[k].as_str().unwrap_or(""), n);
@@ -468,6 +512,9 @@ impl DurableObject for Directory {
             self.write(format!("user:{uid}"), &profile).await?;
             return Response::from_json(&json!({ "uid": uid }));
         }
+        if path == "/api/family/act" && method == Method::Post {
+            return self.family_act(&uid, old.map(|p| p.username).unwrap_or_default(), &body).await;
+        }
         if path == "/api/families" && method == Method::Post {
             if old.is_none() {
                 return fail("Save your profile first", 400);
@@ -484,7 +531,7 @@ impl DurableObject for Directory {
                 return fail("Not enough coins", 400);
             }
             let id = uuid::Uuid::new_v4().to_string();
-            let family = Family { id: id.clone(), name, notice: field("notice", 100), owner: uid.clone(), members: 1, ..Default::default() };
+            let family = Family { id: id.clone(), name, notice: field("notice", 100), owner: uid.clone(), members: 1, tag: field("tag", 10), ..Default::default() };
             if let Some(image) = body["image"].as_str().filter(|i| i.len() <= 90_000) {
                 self.write(format!("familycover:{id}"), &image).await?;
             }
