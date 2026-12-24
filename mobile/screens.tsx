@@ -25,7 +25,6 @@ const stats = (items: string[]) => <View style={g.grid}>{items.map((n) => <Tap k
 const PAGES: Record<string, () => React.ReactNode> = {
   Rank: () => <>{chips(['Daily', 'Weekly', 'Monthly'])}<View style={g.podium}>{[['🥈', 90], ['🥇', 130], ['🥉', 70]].map(([m, h]) => <Tap key={m} style={[g.step, { height: Number(h) }]}><T z={32}>{m}</T><T c={C.dim}>Empty</T></Tap>)}</View>{list(['Position 4', 'Position 5', 'Position 6'], '👤', '0 points', 'View')}</>,
   CP: () => <>{hero('💞', 'CP ranking', 'Top couples yahan nazar aayenge', '#7a1f45')}{list(['Couple 1', 'Couple 2', 'Couple 3'], '👩‍❤️‍👨', '0 love points', 'View')}</>,
-  Family: () => <>{hero('🛡️', 'Your family', 'Abhi kisi family mein nahi')}{chips(['Create family', 'Join family'])}{list(['Shaheen', 'Markhor', 'Chand Tara'], '🏰', 'Sample family · 0 members', 'Join')}</>,
   Store: () => <>{chips(['Frames', 'Entrance', 'Bubbles', 'Themes'])}{tiles(['🖼️|Gold frame', '🌙|Crescent frame', '🚗|Car entry', '🦅|Shaheen entry', '💬|Green bubble', '🎆|Eid theme'], '48%', { paddingVertical: 28 })}</>,
   Backpack: () => <>{chips(['Gifts', 'Frames', 'Entries'])}{tiles(['➕|Empty', '➕|Empty', '➕|Empty', '➕|Empty', '➕|Empty', '➕|Empty', '➕|Empty', '➕|Empty', '➕|Empty'], '31%', { borderStyle: 'dashed', borderWidth: 1, borderColor: C.dim })}</>,
   Level: () => <>{hero('🚀', 'Level 1', '0 / 100 XP')}<View style={g.track}><View style={g.fill} /></View>{list(['Level 5', 'Level 10', 'Level 20'], '🔒', 'Naya badge unlock hoga', 'Locked')}</>,

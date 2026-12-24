@@ -6,6 +6,7 @@ import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { mediaDevices, MediaStream, RTCPeerConnection } from 'react-native-webrtc';
 import { Page, soon } from './screens';
 import { C } from './theme';
+import { FamilyScreen } from './family';
 import { RoomBackground } from './RoomBackground';
 
 const URL_ = 'https://zeb-voice.03440512068j.workers.dev';
@@ -163,6 +164,15 @@ export default function App() {
           <Choices items={[...Object.keys(FLAGS), 'Other']} value={me.country} onPick={(country) => setMe({ ...me, country })} />
           <Button title="Save profile" onPress={() => save().catch(fail)} />
         </ScrollView>
+      ) : tab === 'Family' ? (
+        <FamilyScreen
+          uid={me.username ? me.uid || '' : ''}
+          request={(path, method, body) => api(path, token, method, body)}
+          cover={(id) => ({ uri: `${URL_}/api/family-cover/${id}?v=${version}` })}
+          pick={pickImage}
+          onBack={() => setTab('Profile')}
+          needProfile={() => setTab('Edit')}
+        />
       ) : (
         <View style={{ flex: 1 }}>
           <Text style={s.heading}>{tab}</Text>

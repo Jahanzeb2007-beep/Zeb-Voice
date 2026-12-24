@@ -8,6 +8,9 @@ const RTC: &str = "https://rtc.live.cloudflare.com/v1";
 const PAGE: &str = include_str!("../index.html");
 const SEATS: usize = 12; // web page and unlisted rooms
 const MAX_PEOPLE: usize = 100;
+const FAMILY_COST: u64 = 100_000;
+// TESTING ONLY: coins every user starts with, until a real wallet exists. Set to 0 before launch.
+const START_COINS: u64 = 100_000;
 
 fn directory(env: &Env) -> Result<Stub> {
     env.durable_object("DIR")?.id_from_name("main")?.get_stub()
@@ -325,6 +328,18 @@ struct RoomInfo {
     count: f64,
 }
 
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default)]
+struct Family {
+    id: String,
+    name: String,
+    notice: String,
+    owner: String,
+    members: u32,
+    weekly: u64,
+    monthly: u64,
+}
+
 // REST API: profiles, photos and the public room list
 #[durable_object]
 pub struct Directory {
@@ -385,6 +400,13 @@ impl DurableObject for Directory {
             res.headers().clone().set("Content-Type", "image/jpeg")?;
             return Ok(res);
         }
+        if let Some(id) = path.strip_prefix("/api/family-cover/") {
+            let cover = self.load::<String>(format!("familycover:{id}")).await;
+            let Some(bytes) = cover.and_then(|c| STANDARD.decode(c).ok()) else { return Response::error("No image", 404) };
+            let res = Response::from_bytes(bytes)?;
+            res.headers().clone().set("Content-Type", "image/jpeg")?;
+            return Ok(res);
+        }
         if path == "/api/register" && method == Method::Post {
             return Response::from_json(&json!({ "token": uuid::Uuid::new_v4().to_string() }));
         }
@@ -414,6 +436,21 @@ impl DurableObject for Directory {
             let p = old.unwrap_or_default();
             return Response::from_json(&json!({ "uid": uid, "username": p.username, "dob": p.dob, "country": p.country, "bio": p.bio }));
         }
+        if path == "/api/families" && method == Method::Get {
+            let map = self.state.storage().list_with_options(ListOptions::new().prefix("family:")).await?;
+            let mut list = Vec::new();
+            for key in map.keys() {
+                if let Some(k) = key?.as_string() {
+                    if let Some(family) = self.load::<Family>(k).await {
+                        list.push(family);
+                    }
+                }
+            }
+            list.sort_by(|a, b| b.weekly.cmp(&a.weekly));
+            let mine = self.load::<String>(format!("myfamily:{uid}")).await;
+            let coins = self.load::<u64>(format!("coins:{uid}")).await.unwrap_or(START_COINS);
+            return Response::from_json(&json!({ "list": list, "mine": mine, "coins": coins, "cost": FAMILY_COST }));
+        }
         let body: Value = req.json().await.unwrap_or_default();
         let field = |k: &str, n: usize| cut(body[k].as_str().unwrap_or(""), n);
         if path == "/api/me" && method == Method::Put {
@@ -430,6 +467,31 @@ impl DurableObject for Directory {
             }
             self.write(format!("user:{uid}"), &profile).await?;
             return Response::from_json(&json!({ "uid": uid }));
+        }
+        if path == "/api/families" && method == Method::Post {
+            if old.is_none() {
+                return fail("Save your profile first", 400);
+            }
+            let name = field("name", 20);
+            if name.is_empty() {
+                return fail("Family name is required", 400);
+            }
+            if self.load::<String>(format!("myfamily:{uid}")).await.is_some() {
+                return fail("You already have a family", 400);
+            }
+            let coins = self.load::<u64>(format!("coins:{uid}")).await.unwrap_or(START_COINS);
+            if coins < FAMILY_COST {
+                return fail("Not enough coins", 400);
+            }
+            let id = uuid::Uuid::new_v4().to_string();
+            let family = Family { id: id.clone(), name, notice: field("notice", 100), owner: uid.clone(), members: 1, ..Default::default() };
+            if let Some(image) = body["image"].as_str().filter(|i| i.len() <= 90_000) {
+                self.write(format!("familycover:{id}"), &image).await?;
+            }
+            self.write(format!("family:{id}"), &family).await?;
+            self.write(format!("myfamily:{uid}"), &id).await?;
+            self.write(format!("coins:{uid}"), &(coins - FAMILY_COST)).await?;
+            return Response::from_json(&family);
         }
         if path == "/api/rooms" && method == Method::Post {
             let Some(user) = old else { return fail("Save your profile first", 400) };
