@@ -1,0 +1,76 @@
+name: Build APK
+on:
+  workflow_dispatch:
+env:
+  APP_URL: https://zeb-voice.03440512068j.workers.dev
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v5
+        with: { gradle-version: '8.9' }
+      - name: Create Android project
+        run: |
+          mkdir -p app/src/main/java
+          cat > settings.gradle <<'X'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          X
+          cat > app/build.gradle <<'X'
+          plugins { id 'com.android.application' version '8.7.3' }
+          android {
+            namespace 'com.zeb.voice'
+            compileSdk 35
+            defaultConfig { applicationId 'com.zeb.voice'; minSdk 24; targetSdk 35; versionCode 1; versionName '1.0' }
+          }
+          X
+          cat > app/src/main/AndroidManifest.xml <<'X'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.INTERNET"/>
+            <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+            <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
+            <application android:label="Zeb Voice" android:theme="@android:style/Theme.Material.NoActionBar">
+              <activity android:name=".MainActivity" android:exported="true" android:configChanges="orientation|screenSize|keyboardHidden" android:windowSoftInputMode="adjustResize">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          X
+          cat > app/src/main/java/MainActivity.java <<X
+          package com.zeb.voice;
+          import android.app.Activity;
+          import android.os.Bundle;
+          import android.webkit.*;
+          public class MainActivity extends Activity {
+            private WebView web;
+            @Override protected void onCreate(Bundle b) {
+              super.onCreate(b);
+              getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+              web = new WebView(this);
+              web.setFitsSystemWindows(true);
+              web.getSettings().setJavaScriptEnabled(true);
+              web.getSettings().setDomStorageEnabled(true);
+              web.getSettings().setMediaPlaybackRequiresUserGesture(false);
+              web.setWebViewClient(new WebViewClient());
+              web.setWebChromeClient(new WebChromeClient() {
+                @Override public void onPermissionRequest(PermissionRequest r) {
+                  if (r.getOrigin().toString().startsWith("$APP_URL")) r.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+                  else r.deny();
+                }
+              });
+              requestPermissions(new String[]{"android.permission.RECORD_AUDIO"}, 1);
+              setContentView(web);
+              web.loadUrl("$APP_URL");
+            }
+            @Override protected void onDestroy() { web.destroy(); super.onDestroy(); }
+          }
+          X
+      - run: gradle assembleDebug
+      - uses: actions/upload-artifact@v6
+        with: { name: zeb-voice-apk, path: app/build/outputs/apk/debug/app-debug.apk }
