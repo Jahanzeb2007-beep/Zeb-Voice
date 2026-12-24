@@ -6,7 +6,7 @@ use worker::*;
 
 const RTC: &str = "https://rtc.live.cloudflare.com/v1";
 const PAGE: &str = include_str!("../index.html");
-const SEATS: usize = 12;
+const SEATS: usize = 12; // web page and unlisted rooms
 const MAX_PEOPLE: usize = 100;
 
 fn directory(env: &Env) -> Result<Stub> {
@@ -145,21 +145,38 @@ impl Room {
         }
     }
 
+    // stores the live count and returns the owner's room settings (null for unlisted rooms)
+    async fn room_info(&self, room: &str, count: usize) -> Value {
+        let url = format!("https://dir/internal/count?room={}&n={count}", uuid_safe(room));
+        let Ok(dir) = directory(&self.env) else { return Value::Null };
+        match dir.fetch_with_str(&url).await {
+            Ok(mut res) => res.json().await.unwrap_or_default(),
+            Err(_) => Value::Null,
+        }
+    }
+
     async fn broadcast_state(&self, skip: Option<&str>) {
+        let count = self.people(skip).len();
+        let Some(room) = self.state.get_websockets().first().map(|w| person(w).room) else { return };
+        let info = self.room_info(&room, count).await;
+        let limit = seat_limit(&info);
         let people = self.people(skip);
-        let mut seats = vec![Value::Null; SEATS];
-        for (_, p) in &people {
+        let mut seats = vec![Value::Null; limit];
+        let mut members = Vec::new();
+        for (ws, p) in &people {
+            let mut p = p.clone();
+            if p.seat.is_some_and(|i| i >= limit) {
+                p.seat = None;
+                p.sid = None;
+                p.live = false;
+                let _ = ws.serialize_attachment(&p);
+            }
             if let Some(i) = p.seat {
                 seats[i] = json!({ "name": p.name, "uid": p.uid, "sid": if p.live { p.sid.clone() } else { None } });
             }
+            members.push(json!({ "id": p.id, "name": p.name, "uid": p.uid }));
         }
-        let members: Vec<Value> = people.iter().map(|(_, p)| json!({ "id": p.id, "name": p.name, "uid": p.uid, "seat": p.seat })).collect();
-        self.send(json!({ "t": "state", "seats": seats, "count": people.len(), "people": members }), skip);
-        let room = self.state.get_websockets().first().map(|w| person(w).room);
-        if let (Some(room), Ok(dir)) = (room, directory(&self.env)) {
-            let url = format!("https://dir/internal/count?room={}&n={}", uuid_safe(&room), people.len());
-            let _ = dir.fetch_with_str(&url).await;
-        }
+        self.send(json!({ "t": "state", "seats": seats, "people": members, "count": people.len(), "room": info }), skip);
     }
 
     async fn cloudflare(&self, url: String, key: &str, method: Method, body: Option<Value>) -> Result<Value> {
@@ -213,7 +230,9 @@ impl Room {
                 self.send(json!({ "t": "chat", "name": me.name, "text": text }), None);
             }
             "push" => {
-                let seat = m["seat"].as_u64().map(|s| s as usize).filter(|s| *s < SEATS);
+                let limit = seat_limit(&self.room_info(&me.room, self.people(None).len()).await);
+                me = person(ws);
+                let seat = m["seat"].as_u64().map(|s| s as usize).filter(|s| *s < limit);
                 let Some(seat) = seat else { return Err(Error::RustError("Invalid seat".into())) };
                 if me.seat.is_some() || self.people(Some(&me.id)).iter().any(|(_, p)| p.seat == Some(seat)) {
                     return Err(Error::RustError("Seat is taken".into()));
@@ -290,8 +309,16 @@ struct Profile {
     photo: Option<String>,
 }
 
-#[derive(Serialize, Deserialize)]
+fn seat_limit(info: &Value) -> usize {
+    info["seats"].as_u64().map_or(SEATS, |n| n as usize).min(SEATS)
+}
+
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default)]
 struct RoomInfo {
+    country: String,
+    background: u8,
+    seats: u8,
     id: String,
     name: String,
     owner: String,
@@ -330,15 +357,30 @@ impl DurableObject for Directory {
         }
         if path == "/internal/count" {
             let key = format!("room:{}", query(&url, "room").unwrap_or_default());
+            let mut found = None;
             if let Some(mut room) = self.load::<RoomInfo>(key.clone()).await {
+                if room.seats == 0 {
+                    room.seats = 8;
+                }
                 room.count = query(&url, "n").and_then(|n| n.parse().ok()).unwrap_or(0.0);
                 self.write(key, &room).await?;
+                found = Some(room);
             }
-            return Response::ok("");
+            return Response::from_json(&found);
         }
         if let Some(uid) = path.strip_prefix("/api/avatar/") {
             let photo = self.load::<Profile>(format!("user:{uid}")).await.and_then(|p| p.photo);
             let Some(bytes) = photo.and_then(|p| STANDARD.decode(p).ok()) else { return Response::error("No photo", 404) };
+            let res = Response::from_bytes(bytes)?;
+            res.headers().clone().set("Content-Type", "image/jpeg")?;
+            return Ok(res);
+        }
+        if let Some(id) = path.strip_prefix("/api/cover/") {
+            let cover = match self.load::<String>(format!("cover:{id}")).await {
+                Some(c) => Some(c),
+                None => self.load::<Profile>(format!("user:{id}")).await.and_then(|p| p.photo),
+            };
+            let Some(bytes) = cover.and_then(|c| STANDARD.decode(c).ok()) else { return Response::error("No image", 404) };
             let res = Response::from_bytes(bytes)?;
             res.headers().clone().set("Content-Type", "image/jpeg")?;
             return Ok(res);
@@ -391,12 +433,24 @@ impl DurableObject for Directory {
         }
         if path == "/api/rooms" && method == Method::Post {
             let Some(user) = old else { return fail("Save your profile first", 400) };
-            let count = self.load::<RoomInfo>(format!("room:{uid}")).await.map_or(0.0, |r| r.count);
+            let prev = self.load::<RoomInfo>(format!("room:{uid}")).await.unwrap_or_default();
             let mut name = field("name", 30);
             if name.is_empty() {
-                name = format!("{}'s room", user.username);
+                name = if prev.name.is_empty() { format!("{}'s room", user.username) } else { prev.name };
             }
-            let room = RoomInfo { id: uid.clone(), name, owner: user.username, count };
+            let seats = body["seats"].as_u64().map(|n| n as u8).filter(|n| [3, 5, 8].contains(n));
+            let room = RoomInfo {
+                id: uid.clone(),
+                name,
+                owner: user.username,
+                country: user.country,
+                count: prev.count,
+                seats: seats.unwrap_or(if prev.seats == 0 { 8 } else { prev.seats }),
+                background: body["background"].as_u64().map_or(prev.background, |n| n.min(2) as u8),
+            };
+            if let Some(image) = body["image"].as_str().filter(|i| i.len() <= 90_000) {
+                self.write(format!("cover:{uid}"), &image).await?;
+            }
             self.write(format!("room:{uid}"), &room).await?;
             return Response::from_json(&room);
         }
