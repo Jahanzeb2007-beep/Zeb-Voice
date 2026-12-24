@@ -8,6 +8,7 @@ import { mediaDevices, MediaStream, RTCPeerConnection } from 'react-native-webrt
 const URL_ = 'https://zeb-voice.03440512068j.workers.dev';
 type Room = { id: string; name: string; owner: string; count: number };
 type Seat = { name: string; uid: string | null; sid: string | null } | null;
+type Member = { id: string; name: string; uid: string | null; seat: number | null };
 type Profile = { uid?: string; username?: string; dob?: string; country?: string; bio?: string };
 const COUNTRIES = ['Pakistan', 'India', 'Bangladesh', 'Saudi Arabia', 'UAE', 'UK', 'USA', 'Other'];
 
@@ -117,6 +118,7 @@ function RoomScreen({ room, token, onExit }: { room: Room; token: string; onExit
   const [seats, setSeats] = useState<Seat[]>([]);
   const [status, setStatus] = useState('Connecting…');
   const [muted, setMuted] = useState(false);
+  const [people, setPeople] = useState<Member[]>([]);
   const live = useRef<any>({ n: 0, waiting: {}, heard: new Set(), queue: Promise.resolve() });
 
   const call = (t: string, data: object = {}) => new Promise<any>((ok, no) => {
@@ -152,8 +154,9 @@ function RoomScreen({ room, token, onExit }: { room: Room; token: string; onExit
         const [ok, no] = l.waiting[m.id] || []; delete l.waiting[m.id];
         return m.error ? no?.(new Error(m.error)) : ok?.(m);
       }
-      if (m.t !== 'state' || !l.inp) return;
-      setSeats(m.seats);
+      if (m.t !== 'state') return;
+      setSeats(m.seats); setPeople(m.people || []);
+      if (!l.inp) return;
       for (const seat of m.seats as Seat[]) {
         const sid = seat?.sid;
         if (!sid || sid === l.sid || l.heard.has(sid)) continue;
@@ -192,6 +195,7 @@ function RoomScreen({ room, token, onExit }: { room: Room; token: string; onExit
 
   return (
     <View style={s.screen}>
+      <View style={s.badge}><Text style={s.buttonText}>👥 {people.length}</Text></View>
       <Text style={s.title}>{room.name}</Text>
       <Text style={s.dim}>{status}</Text>
       <View style={s.row}>
@@ -202,6 +206,15 @@ function RoomScreen({ room, token, onExit }: { room: Room; token: string; onExit
           </Pressable>
         ))}
       </View>
+      <ScrollView style={{ flex: 1 }}>
+        <Text style={s.text}>In this room</Text>
+        {people.map((p) => (
+          <View key={p.id} style={s.card}>
+            {p.uid ? <Avatar uid={p.uid} /> : <View style={s.avatar} />}
+            <View><Text style={s.text}>{p.name}</Text><Text style={s.dim}>{p.seat === null ? 'Listening' : `On mic ${p.seat + 1}`}</Text></View>
+          </View>
+        ))}
+      </ScrollView>
       <Button title={muted ? 'Unmute mic' : 'Mute mic'} onPress={mute} />
       <Button title="Leave seat" onPress={() => { stop(); call('leave').catch(fail); }} />
       <Button title="Exit room" onPress={onExit} />
@@ -224,5 +237,6 @@ const s = StyleSheet.create({
   selected: { backgroundColor: '#c4573a' },
   seat: { width: '25%', alignItems: 'center', marginBottom: 12 },
   circle: { width: 60, height: 60, borderRadius: 30, backgroundColor: '#1d4a45', alignItems: 'center', justifyContent: 'center' },
+  badge: { position: 'absolute', top: 44, right: 12, backgroundColor: '#f2b33d', borderRadius: 14, paddingHorizontal: 10, paddingVertical: 4 },
   tabs: { flexDirection: 'row', justifyContent: 'space-around' },
 });

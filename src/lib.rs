@@ -153,7 +153,8 @@ impl Room {
                 seats[i] = json!({ "name": p.name, "uid": p.uid, "sid": if p.live { p.sid.clone() } else { None } });
             }
         }
-        self.send(json!({ "t": "state", "seats": seats, "count": people.len() }), skip);
+        let members: Vec<Value> = people.iter().map(|(_, p)| json!({ "id": p.id, "name": p.name, "uid": p.uid, "seat": p.seat })).collect();
+        self.send(json!({ "t": "state", "seats": seats, "count": people.len(), "people": members }), skip);
         let room = self.state.get_websockets().first().map(|w| person(w).room);
         if let (Some(room), Ok(dir)) = (room, directory(&self.env)) {
             let url = format!("https://dir/internal/count?room={}&n={}", uuid_safe(&room), people.len());
