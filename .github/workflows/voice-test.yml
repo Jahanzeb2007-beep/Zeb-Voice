@@ -1,0 +1,49 @@
+name: Voice Test
+on:
+  workflow_dispatch:
+env:
+  APP_URL: https://zeb-voice.03440512068j.workers.dev
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-node@v6
+        with: { node-version: 22 }
+      - run: npm i playwright@1.55.0 && npx playwright install --with-deps chromium
+      - name: Two users talk to each other
+        run: |
+          cat > test.js <<'X'
+          const { chromium } = require('playwright');
+          (async () => {
+            const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required'] });
+            const room = 'test-' + Date.now();
+            const join = async (name) => {
+              const p = await (await browser.newContext({ permissions: ['microphone'] })).newPage();
+              p.on('console', (m) => console.log(name, m.text()));
+              await p.goto(process.env.APP_URL);
+              await p.fill('#name', name); await p.fill('#room', room); await p.click('#join');
+              await p.waitForSelector('#seats button');
+              return p;
+            };
+            const heard = (p) => p.evaluate(async () => {
+              let packets = 0, energy = 0;
+              (await inp.getStats()).forEach((s) => { if (s.type === 'inbound-rtp' && s.kind === 'audio') { packets += s.packetsReceived; energy += s.totalAudioEnergy || 0; } });
+              return { packets, energy };
+            });
+            const a = await join('UserA'), b = await join('UserB');
+            await a.locator('#seats button').nth(0).click();
+            await b.locator('#seats button').nth(1).click();
+            await a.waitForTimeout(20000);
+            let ok = true;
+            for (const [who, p] of [['A hears B', a], ['B hears A', b]]) {
+              const s = await heard(p);
+              const pass = s.packets > 50 && s.energy > 0;
+              console.log(pass ? 'PASS' : 'FAIL', who, JSON.stringify(s));
+              if (!pass) { ok = false; console.log(await p.locator('#log').innerText()); }
+            }
+            await browser.close();
+            process.exit(ok ? 0 : 1);
+          })().catch((e) => { console.error(e); process.exit(1); });
+          X
+          node test.js
