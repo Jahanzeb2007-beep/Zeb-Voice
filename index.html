@@ -1,4 +1,4 @@
-<!doctype html><html lang="ur" dir="rtl"><meta charset="utf-8">
+<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Zeb Voice</title>
 <style>
@@ -10,11 +10,11 @@ button{background:#f2b33d;color:#1b1b1b}
 #seats .full{background:#c4573a}
 #log{height:30vh;overflow:auto}
 </style>
-<div id="start"><input id="name" placeholder="آپ کا نام"> <input id="room" placeholder="روم کا نام"> <button id="join">روم میں جائیں</button></div>
+<div id="start"><input id="name" placeholder="Your name"> <input id="room" placeholder="Room name"> <button id="join">Join room</button></div>
 <div id="app" hidden>
 <div id="info"></div><div id="seats"></div>
-<button id="mute">مائیک بند کریں</button> <button id="leave">سیٹ چھوڑیں</button>
-<div id="log"></div><input id="text" placeholder="پیغام لکھیں"> <button id="send">بھیجیں</button>
+<button id="mute">Mute mic</button> <button id="leave">Leave seat</button> <button id="exit">Exit room</button>
+<div id="log"></div><input id="text" placeholder="Write a message"> <button id="send">Send</button>
 </div>
 <script>
 const $ = (id) => document.getElementById(id);
@@ -25,7 +25,7 @@ const call = (t, data = {}) => new Promise((ok, no) => {
   const id = ++n; waiting[id] = [ok, no]; ws.send(JSON.stringify({ id, t, ...data }));
 });
 const log = (s) => { const d = document.createElement("div"); d.textContent = s; $("log").append(d); d.scrollIntoView(); };
-const fail = (e) => log("مسئلہ: " + e.message);
+const fail = (e) => log("Problem: " + e.message);
 const newPc = () => new RTCPeerConnection({ iceServers: ice, bundlePolicy: "max-bundle" });
 
 $("join").onclick = () => {
@@ -38,12 +38,16 @@ $("join").onclick = () => {
     inp = newPc();
     inp.ontrack = (e) => {
       const a = new Audio(); a.srcObject = new MediaStream([e.track]);
-      a.play().catch(() => log("آواز سننے کے لیے سکرین دبائیں"));
+      a.play().catch(() => log("Tap the screen to hear audio"));
       document.addEventListener("click", () => a.play(), { once: true });
     };
     call("state");
   };
-  ws.onclose = () => log("رابطہ ٹوٹ گیا، صفحہ دوبارہ کھولیں");
+  ws.onclose = () => {
+    log("Connection lost, reconnecting…"); stop();
+    try { sessionStorage.zv = JSON.stringify([$("name").value, $("room").value]); } catch {}
+    setTimeout(() => location.reload(), 3000);
+  };
   ws.onmessage = (e) => {
     if (e.data === "pong") return;
     const m = JSON.parse(e.data);
@@ -54,17 +58,17 @@ $("join").onclick = () => {
 };
 
 function draw({ seats, count }) {
-  $("info").textContent = "روم میں لوگ: " + count;
+  $("info").textContent = "People in room: " + count;
   $("seats").replaceChildren(...seats.map((s, i) => {
     const b = document.createElement("button");
-    b.textContent = s ? s.name : i + 1;
+    b.textContent = s ? "🎙 " + s.name : "+ " + (i + 1);
     if (s) b.className = "full"; else b.onclick = () => take(i).catch(fail);
     return b;
   }));
   for (const s of seats) {
     if (!s?.sid || s.sid === mySid || heard.has(s.sid)) continue;
     heard.add(s.sid);
-    queue = queue.then(() => listen(s.sid)).catch((e) => { heard.delete(s.sid); fail(e); });
+    queue = queue.then(() => listen(s.sid)).catch((e) => { heard.delete(s.sid); fail(e); setTimeout(() => call("state"), 2000); });
   }
 }
 
@@ -93,13 +97,15 @@ async function take(seat) {
 
 function stop() {
   mic?.getTracks().forEach((t) => t.stop()); out?.close(); out = mic = null;
-  $("mute").textContent = "مائیک بند کریں";
+  $("mute").textContent = "Mute mic";
 }
 $("leave").onclick = () => { stop(); call("leave"); };
 $("mute").onclick = () => {
   if (!mic) return;
   const t = mic.getAudioTracks()[0]; t.enabled = !t.enabled;
-  $("mute").textContent = t.enabled ? "مائیک بند کریں" : "مائیک کھولیں";
+  $("mute").textContent = t.enabled ? "Mute mic" : "Unmute mic";
 };
 $("send").onclick = () => { if ($("text").value.trim()) call("chat", { text: $("text").value }); $("text").value = ""; };
+$("exit").onclick = () => { ws.onclose = null; ws.close(); location.reload(); };
+try { if (sessionStorage.zv) { [$("name").value, $("room").value] = JSON.parse(sessionStorage.zv); sessionStorage.removeItem("zv"); $("join").click(); } } catch {}
 </script></html>
