@@ -13,7 +13,7 @@ jobs:
       - name: Create React Native project
         run: |
           npx -y create-expo-app@latest app --template blank-typescript@sdk-58 --no-install
-          cp mobile/App.tsx app/App.tsx
+          cp -r mobile/. app/
           cd app
           npm install
           npx expo install expo-secure-store expo-image-picker expo-image-manipulator react-native-webrtc@155.0.2
