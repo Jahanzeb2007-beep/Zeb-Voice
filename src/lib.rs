@@ -49,7 +49,12 @@ async fn main(req: Request, env: Env, _ctx: Context) -> Result<Response> {
         let room = cut(&query(&url, "room").unwrap_or_else(|| "lobby".into()), 30);
         return env.durable_object("ROOM")?.id_from_name(&room)?.get_stub()?.fetch_with_request(req).await;
     }
-    Response::from_html(PAGE)
+    match url.path() {
+        "/about" => Response::from_html(include_str!("../pages/about.html")),
+        "/privacy" => Response::from_html(include_str!("../pages/privacy.html")),
+        "/terms" => Response::from_html(include_str!("../pages/terms.html")),
+        _ => Response::from_html(PAGE),
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
