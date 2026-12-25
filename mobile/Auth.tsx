@@ -38,8 +38,12 @@ export function Welcome({ login }: { login: (body: object) => Promise<void> }) {
   const [busy, setBusy] = useState(false);
   const google = async () => {
     await GoogleSignin.hasPlayServices();
+    await GoogleSignin.signOut().catch(() => {}); // always start with a fresh account list
     const r = await GoogleSignin.signIn();
-    if (r.data?.idToken) await login({ google: r.data.idToken });
+    // Never go back to this screen without saying why.
+    if (r.type !== 'success') throw new Error('Google ne sign-in cancel kar diya. Google Cloud mein Audience (Publish app) aur Branding (support email) check karein.');
+    if (!r.data.idToken) throw new Error('Google ne ID token nahi diya. Web client ID check karein.');
+    await login({ google: r.data.idToken });
   };
   return (
     <View style={[s.screen, s.body]}>

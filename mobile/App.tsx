@@ -68,8 +68,6 @@ export default function App() {
   const [rooms, setRooms] = useState<Room[]>([]);
   const [room, setRoom] = useState<Room | null>(null);
   const [photo, setPhoto] = useState<string>();
-  const [splash, setSplash] = useState(true);
-  useEffect(() => { const t = setTimeout(() => setSplash(false), 1500); return () => clearTimeout(t); }, []);
   const [version, setVersion] = useState(Date.now());
 
   const [worn, setWorn] = useState('');
@@ -98,9 +96,13 @@ export default function App() {
     await SecureStore.setItemAsync('token', t);
     const profile = await api('/api/me', t);
     setMe(profile); setToken(t); setTab(profile.username ? 'Profile' : 'Edit');
+    return profile as Profile;
   };
-  const login = async (body: object) => session((await api('/api/login', '', 'POST', { ...body, guest: token })).token);
-  const logout = async () => session((await api('/api/register', '', 'POST')).token);
+  const login = async (body: object) => {
+    const profile = await session((await api('/api/login', '', 'POST', { ...body, guest: token })).token);
+    if (!profile.account) throw new Error('Server ne login save nahi kiya. Deploy check karein.');
+  };
+  const logout = async () => { await session((await api('/api/register', '', 'POST')).token); };
   useEffect(() => { if (token && !room) load(); }, [token, room, tab]);
   useEffect(() => { if (token && tab === 'Profile') api('/api/me', token).then(setMe).catch(fail); }, [tab]);
 
@@ -128,7 +130,7 @@ export default function App() {
     setRoom(await api('/api/rooms', token, 'POST', {}));
   };
 
-  if (splash || !token) return <Splash />;
+  if (!token) return <Splash />;
   if (!me.account) return <Welcome login={login} />;
   if (!me.username || !me.gender) return <ProfileSetup key={me.uid} me={me} photo={picture('avatar', me.uid || '', version)} upload={pickImage}
     save={async (body) => { await api('/api/me', token, 'PUT', body); setMe(await api('/api/me', token)); setVersion(Date.now()); setTab('Home'); }} />;

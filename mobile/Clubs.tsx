@@ -13,9 +13,14 @@ export const RoomNumber = ({ id, size = 22 }: { id: string; size?: number }) => 
 
 type Props = { request: (path: string) => Promise<any>; open: (club: Club) => void };
 
+let saved: { at: number; clubs: Club[] } = { at: 0, clubs: [] }; // ask the server at most once a minute
+
 function useClubs(request: Props['request']) {
-  const [clubs, setClubs] = useState<Club[]>([]);
-  useEffect(() => { request('/api/clubs').then(setClubs).catch(() => {}); }, []);
+  const [clubs, setClubs] = useState<Club[]>(saved.clubs);
+  useEffect(() => {
+    if (Date.now() - saved.at < 60000) return;
+    request('/api/clubs').then((list: Club[]) => { saved = { at: Date.now(), clubs: list }; setClubs(list); }).catch(() => {});
+  }, []);
   return clubs;
 }
 // A closed country room sends the visitor to one that is open.

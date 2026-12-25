@@ -29,9 +29,11 @@ export function FamilyHome({ uid, request, onOpen, onBack, onRanking, reload, ho
   const [rooms, setRooms] = useState<any[]>([]);
   useEffect(() => {
     request('/api/rooms').then(setRooms).catch(fail);
-    const timer = setInterval(reload, 5000);
-    return () => clearInterval(timer);
   }, []);
+  useEffect(() => {
+    const timer = setInterval(reload, view === 'chat' ? 15000 : 60000);
+    return () => clearInterval(timer);
+  }, [view]);
   const act = (action: string, extra: object = {}) => request('/api/family/act', 'POST', { action, ...extra }).then(reload).catch(fail);
   const role = f.people.find((p: any) => p.uid === uid)?.role || 'member';
   const boss = role === 'leader' || role === 'co';
