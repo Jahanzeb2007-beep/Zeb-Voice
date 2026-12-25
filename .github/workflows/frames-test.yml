@@ -12,13 +12,14 @@ jobs:
           pip install numpy pillow scipy
           python3 tools/check_frames.py
       - name: Price and lock rules
-        run: rustc --edition 2021 --test src/store.rs -o /tmp/rules && /tmp/rules
+        run: |
+          for f in store recharge roles; do rustc --edition 2021 --test src/$f.rs -o /tmp/$f && /tmp/$f || exit 1; done
       - uses: actions/setup-node@v6
         with: { node-version: 22 }
       - name: User can buy and use a frame (local server)
         run: |
           rustup target add wasm32-unknown-unknown
-          npx -y wrangler@4 dev --port 8787 > server.log 2>&1 &
+          npx -y wrangler@4 dev --port 8787 --var OFFICIAL_IDS:$(python3 tools/check_store.py official) > server.log 2>&1 &
           for i in $(seq 180); do curl -sf http://127.0.0.1:8787/api/rooms > /dev/null && break; sleep 5; done
           python3 tools/check_store.py || { cat server.log; exit 1; }
       - name: App code compiles
