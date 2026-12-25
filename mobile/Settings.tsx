@@ -7,11 +7,16 @@ GoogleSignin.configure({ webClientId: '773316307877-2qmbb8q2f6mctg7g5snb0hsvu415
 const LATEST = 'https://api.github.com/repos/Jahanzeb2007-beep/Zeb-Voice/releases/latest';
 const fail = (e: any) => Alert.alert('Problem', e.message);
 
+let asked = 0; // ask once per new version while the app stays open
+
 export async function checkUpdate(manual = false) {
   const r = await (await fetch(LATEST)).json();
   const n = Number(String(r.tag_name || '').slice(1));
-  if (n > BUILD && r.assets?.[0]) Alert.alert('Update available', `Version ${n} is ready.`, [{ text: 'Later' }, { text: 'Update now', onPress: () => Linking.openURL(r.assets[0].browser_download_url) }]);
-  else if (manual) Alert.alert('Zeb Voice', 'No update found.');
+  if (n > BUILD && r.assets?.[0]) {
+    if (!manual && n === asked) return;
+    asked = n;
+    Alert.alert('Update available', `Version ${n} is ready.`, [{ text: 'Later' }, { text: 'Update now', onPress: () => Linking.openURL(r.assets[0].browser_download_url) }]);
+  } else if (manual) Alert.alert('Zeb Voice', 'No update found.');
 }
 
 export default function Settings({ login, logout }: { login: (body: object) => Promise<void>; logout: () => Promise<void> }) {

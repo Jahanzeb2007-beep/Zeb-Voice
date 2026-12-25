@@ -29,7 +29,16 @@ impl Directory {
             let key = format!("acct:g:{}", info["sub"].as_str().unwrap_or_default());
             let token = match self.load::<String>(key.clone()).await { Some(t) => t, None => self.adopt(&guest).await? };
             self.write(key, &token).await?;
-            self.write(format!("email:{}", uid_of(&token)), &email).await?;
+            let uid = uid_of(&token);
+            self.write(format!("email:{uid}"), &email).await?;
+            // The Official wears the Official frame at once, unless another frame is already on.
+            if self.role(&uid).await == roles::OFFICIAL {
+                let mut inv = self.inventory(&uid).await;
+                if inv.worn.is_empty() {
+                    inv.worn = "official".into();
+                    self.write(format!("inv:{uid}"), &inv).await?;
+                }
+            }
             return Response::from_json(&json!({ "token": token }));
         }
         let (email, pass) = (s("email").trim().to_lowercase(), s("password"));

@@ -5,7 +5,7 @@ workers_dev = true
 preview_urls = false
 
 [build]
-command = "cargo install -q worker-build && worker-build --release"
+command = "cargo install -q worker-build@^0.9 && worker-build --release"
 
 [[durable_objects.bindings]]
 name = "ROOM"

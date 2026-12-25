@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, BackHandler, FlatList, Image, ImageBackground, Modal, PermissionsAndroid, ScrollView, StatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, AppState, BackHandler, FlatList, Image, ImageBackground, Modal, PermissionsAndroid, ScrollView, StatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Nav, Pressable, Reveal, Sparkles } from './Motion';
 import * as SecureStore from 'expo-secure-store';
 import Settings, { checkUpdate } from './Settings';
@@ -85,7 +85,12 @@ export default function App() {
       if (!profile.username) setTab('Edit');
     })().catch(fail);
   }, []);
-  useEffect(() => { checkUpdate().catch(() => {}); }, []);
+  useEffect(() => {
+    const check = () => { checkUpdate().catch(() => {}); };
+    check();
+    const h = AppState.addEventListener('change', (state) => { if (state === 'active') check(); });
+    return () => h.remove();
+  }, []);
   const session = async (t: string) => {
     await SecureStore.setItemAsync('token', t);
     const profile = await api('/api/me', t);
