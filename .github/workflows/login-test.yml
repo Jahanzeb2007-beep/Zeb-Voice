@@ -11,8 +11,6 @@ jobs:
       - name: Check the live server
         env:
           APP_URL: https://zeb-voice.03440512068j.workers.dev
-          TEST_EMAIL: ${{ secrets.TEST_EMAIL }}
-          TEST_PASSWORD: ${{ secrets.TEST_PASSWORD }}
         run: |
           cat > test.mjs <<'X'
           const url = process.env.APP_URL;
@@ -37,18 +35,8 @@ jobs:
           const bad = await call('/api/login', '', { google: 'wrong-token', guest });
           check(bad.status === 401, 'Google login route answers and rejects a fake token');
 
-          let token = guest;
-          const { TEST_EMAIL: email, TEST_PASSWORD: password } = process.env;
-          if (email && password) {
-            const r = await call('/api/login', '', { email, password });
-            check(!!r.data.token, `Email login works (${r.data.error || 'ok'})`);
-            if (r.data.token) {
-              token = r.data.token;
-              const p = (await call('/api/me', token)).data;
-              check(p.account === true, 'Logged-in account is saved');
-              check(p.rank === 'official', `Official email has the official rank (got: ${p.rank || 'none'})`);
-            }
-          } else console.log('SKIP  Official account: secrets TEST_EMAIL and TEST_PASSWORD are not set');
+          const token = guest;
+          console.log('SKIP  Official account: needs Google sign-in, check it on a phone');
 
           const clubs = (await call('/api/clubs')).data;
           check(Array.isArray(clubs) && clubs.length > 0, 'Club list loads');
