@@ -18,7 +18,7 @@ pub fn theme(id: &str) -> Option<(u64, u64)> {
 }
 
 /// Frames that come with a level or a job. The Official gives these from the Data Center.
-pub const BADGES: [&str; 12] = ["vip1", "vip2", "vip3", "vip4", "vip5", "vip6", "vip7", "host", "agency", "bdadmin", "manager", "cs"];
+pub const BADGES: [&str; 13] = ["vip1", "vip2", "vip3", "vip4", "vip5", "vip6", "vip7", "host", "agency", "bdadmin", "manager", "cs", "globalcs"];
 
 pub fn svip_level(id: &str) -> Option<u64> {
     match id { "svip1" => Some(1), "svip2" => Some(2), "svip3" => Some(3), _ => None }

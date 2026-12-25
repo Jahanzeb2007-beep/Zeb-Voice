@@ -109,6 +109,13 @@ impl Directory {
                 let coins = self.coins(&target).await;
                 self.set_coins(&target, coins.max(STAFF_SEED)).await?;
             }
+        } else if path == "/api/data/globalcs" {
+            if !self.owner(uid).await { return fail("Only the Owner can do this", 403); }
+            if self.load::<Profile>(format!("user:{target}")).await.is_none() { return fail("No user has this ID", 400); }
+            let mut list: Vec<String> = self.load(format!("badge:{target}")).await.unwrap_or_default();
+            list.retain(|b| b != "globalcs");
+            if body["remove"].as_bool() != Some(true) { list.push("globalcs".into()); }
+            self.write(format!("badge:{target}"), &list).await?;
         } else if path == "/api/data/send" {
             if let Err(e) = self.send(uid, &target, amount).await { return fail(e, 400); }
         } else if path == "/api/data/staff" {
@@ -126,7 +133,7 @@ impl Directory {
                 if self.load::<Profile>(format!("user:{target}")).await.is_none() { return fail("No user has this ID. They must save their profile first", 400); }
                 if person.name.is_empty() { return fail("Enter the name", 400); }
                 if !(10..=15).contains(&person.whatsapp.len()) { return fail("WhatsApp number with country code, e.g. 92300...", 400); }
-                if person.cnic.len() != 13 { return fail("CNIC must be 13 digits", 400); }
+                if job == "cs" && person.cnic.len() != 13 { return fail("CNIC must be 13 digits", 400); }
                 self.write(key, &person).await?;
                 list.push(job);
             }

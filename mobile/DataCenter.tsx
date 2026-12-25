@@ -46,7 +46,7 @@ export function DataCenter({ request }: { request: (path: string, method?: strin
         <View style={s.card}>
           <Text style={s.gold}>Owner controls</Text>
           <Field placeholder="User ID" value={who} onChangeText={setWho} />
-          {([['Make Official', '/api/official', false], ['Remove Official', '/api/official', true], ['Make App CS (1 month)', '/api/data/appcs', false], ['Remove App CS', '/api/data/appcs', true]] as const).map(([title, path, remove]) => (
+          {([['Make Official', '/api/official', false], ['Remove Official', '/api/official', true], ['Make App CS (1 month)', '/api/data/appcs', false], ['Make Global CS', '/api/data/globalcs', false], ['Remove Global CS', '/api/data/globalcs', true], ['Remove App CS', '/api/data/appcs', true]] as const).map(([title, path, remove]) => (
             <Pressable key={title} disabled={busy} style={s.button} onPress={() => confirm(`${title}?\nID: ${who.trim()}`, () => post(path, { uid: who.trim(), remove }, () => { setWho(''); request('/api/data', 'POST', {}).then(setData).catch(() => {}); }))}><Text style={s.text}>{title}</Text></Pressable>
           ))}
         </View>
@@ -73,7 +73,7 @@ export function DataCenter({ request }: { request: (path: string, method?: strin
           <Field placeholder="User ID (UID)" value={form.uid} onChangeText={(uid) => setForm({ ...form, uid: uid.trim() })} />
           <Field placeholder="Naam" autoCapitalize="words" value={form.name} onChangeText={(name) => setForm({ ...form, name })} />
           <Field placeholder="WhatsApp (92300...)" keyboardType="phone-pad" value={form.whatsapp} onChangeText={(whatsapp) => setForm({ ...form, whatsapp })} />
-          <Field placeholder="CNIC (13 digits)" keyboardType="number-pad" value={form.cnic} onChangeText={(cnic) => setForm({ ...form, cnic })} />
+          {['cs', 'seller', 'official_seller'].includes(form.role) && <Field placeholder="CNIC (13 digits)" keyboardType="number-pad" value={form.cnic} onChangeText={(cnic) => setForm({ ...form, cnic })} />}
           {form.role === 'seller' && <Field placeholder="Kitne coins dene hain" keyboardType="number-pad" value={form.coins} onChangeText={(v) => setForm({ ...form, coins: digits(v) })} />}
           {form.role === 'seller' && !!form.coins && <Text style={s.dim}>{num(Number(form.coins))} coins</Text>}
           <Pressable disabled={busy} style={s.button} onPress={() => confirm(`${form.name} ko ${TITLES[form.role]} banayein?`, () => post(JOBS.includes(form.role) ? '/api/data/staff' : '/api/data/seller', { ...form, coins: form.role === 'seller' ? Number(form.coins) : 0 }, () => setForm({ ...form, uid: '', name: '', whatsapp: '', cnic: '', coins: '' })))}>

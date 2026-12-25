@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
-import { Alert, ImageBackground, ScrollView, Text, TextInput, View } from 'react-native';
+import { Alert, Image, ImageBackground, ScrollView, Text, TextInput, View } from 'react-native';
 import { Pressable } from './Motion';
 import { THEMES } from './themeList';
 import { read, save } from './cache';
 
 export const RANK: Record<string, { color: string; icon: string }> = { owner: { color: '#e879ff', icon: '🦅 ' }, official: { color: '#ffb300', icon: '👑 ' }, cs: { color: '#35e0ff', icon: '🎧 ' }, manager: { color: '#59ff9c', icon: '💼 ' }, bdadmin: { color: '#c79bff', icon: '🛡️ ' }, agency: { color: '#ff9f43', icon: '🏢 ' }, host: { color: '#ff7eb6', icon: '🎤 ' } };
 export const rankStyle = (rank?: string) => (rank && RANK[rank] ? { color: RANK[rank].color, fontWeight: '900' as const, textShadowColor: RANK[rank].color, textShadowRadius: 8 } : undefined);
+const DP: Record<string, number> = { '786': require('./assets/rooms/official.webp'), '100': require('./assets/rooms/globalcs.webp') };
 const FLAG: Record<string, string> = { Official: '👑', 'Pakistan': '🇵🇰', 'India': '🇮🇳', 'Nepal': '🇳🇵', 'Bangladesh': '🇧🇩', 'Saudi Arabia': '🇸🇦', 'UAE': '🇦🇪', 'UK': '🇬🇧', 'USA': '🇺🇸', 'China': '🇨🇳', 'Turkey': '🇹🇷', 'Malaysia': '🇲🇾', 'Indonesia': '🇮🇩', 'Bhutan': '🇧🇹' };
 export type Club = { id: string; country: string; active: boolean; count: number };
 
@@ -37,7 +38,7 @@ function Card({ club, onPress }: { club: Club; onPress: () => void }) {
   return (
     <Pressable onPress={onPress} style={{ width: 116, height: 136, borderRadius: 22, borderWidth: 2, borderColor: '#ffd23f', overflow: 'hidden', elevation: 14 }}>
       <ImageBackground source={THEMES[official ? 7 : 10].image} style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#140b26' }}>
-        <Text style={{ fontSize: 28 }}>{FLAG[club.country]}</Text>
+        {DP[club.id] ? <Image source={DP[club.id]} style={{ width: 62, height: 62, borderRadius: 31, borderWidth: 2, borderColor: '#ffd23f' }} /> : <Text style={{ fontSize: 34 }}>{FLAG[club.country]}</Text>}
         <RoomNumber id={club.id} />
         <Text numberOfLines={1} style={{ color: '#fff', fontWeight: '900', textShadowColor: '#000', textShadowRadius: 6, fontSize: 12 }}>{official ? 'Official' : `${club.country} CS`}</Text>
         <Text style={{ color: '#fff', fontSize: 11 }}>{club.active ? `🎙 ${club.count}` : '🔒 Jald'}</Text>

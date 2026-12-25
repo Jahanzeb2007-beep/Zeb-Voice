@@ -22,7 +22,7 @@ export function useAutoUpdate(inRoom: boolean) {
   useEffect(() => {
     const run = () => { check().catch(() => {}); };
     run();
-    const timer = setInterval(run, 60000);
+    const timer = setInterval(run, 15000);
     const h = AppState.addEventListener('change', (s) => { if (s === 'active') run(); });
     return () => { clearInterval(timer); h.remove(); };
   }, []);

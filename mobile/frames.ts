@@ -17,6 +17,8 @@ export const FRAMES: FrameItem[] = [
   { id: 'cs', name: 'CS', hole: 0.275, cx: 0.497, cy: 0.481, lock: 'Jab aap CS team mein shamil honge', image: require('./assets/frames/cs.webp') },
   { id: 'coinseller', name: 'Coin Seller', hole: 0.192, cx: 0.499, cy: 0.478, lock: 'Jab aap Coin Seller banenge', image: require('./assets/frames/coinseller.webp') },
   { id: 'official', name: 'Official', hole: 0.211, cx: 0.499, cy: 0.452, lock: 'Sirf Zeb Voice Official ke liye', image: require('./assets/frames/official.webp') },
+  { id: 'ownerframe', name: 'Owner', hole: 0.225, cx: 0.500, cy: 0.431, lock: 'Sirf App Owner ke liye', image: require('./assets/frames/ownerframe.webp') },
+  { id: 'globalcs', name: 'Global CS', hole: 0.225, cx: 0.500, cy: 0.431, lock: 'Sirf Global CS ke liye', image: require('./assets/frames/globalcs.webp') },
   { id: 'malaysia', name: 'Malaysia', hole: 0.230, cx: 0.505, cy: 0.533, week: 14000, image: require('./assets/frames/malaysia.webp') },
   { id: 'indonesia1', name: 'Indonesia 1', hole: 0.246, cx: 0.501, cy: 0.501, week: 12000, image: require('./assets/frames/indonesia1.webp') },
   { id: 'indonesia2', name: 'Indonesia 2', hole: 0.237, cx: 0.501, cy: 0.524, week: 13000, image: require('./assets/frames/indonesia2.webp') },

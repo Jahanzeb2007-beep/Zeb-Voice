@@ -7,6 +7,7 @@ import Settings from './Settings';
 import { UpdatePill, useAutoUpdate } from './Update';
 import { Club as Level, ClubTrophy, Gifter } from './ClubLevel';
 import { DateField } from './DateField';
+import { GameHub } from './Games';
 import { InviteCard } from './Invite';
 import { CountryPicker, Gender, ProfileSetup, Splash, Welcome } from './Auth';
 import { Name } from './Name';
@@ -268,7 +269,7 @@ export default function App() {
       ) : (
         <View style={{ flex: 1 }}>
           <Text style={s.heading}>{tab}</Text>
-          <Page name={tab} />
+          {tab === 'Games' ? <ScrollView><GameHub request={(path, method, body) => api(path, token, method, body)} /></ScrollView> : <Page name={tab} />}
         </View>
       )}
       </Reveal>
@@ -278,7 +279,7 @@ export default function App() {
           <UpdatePill update={update} />
         </View>
       )}
-      {tab === 'Profile' && <InviteCard code={me.code} redeem={(code, device) => api('/api/invite', token, 'POST', { code, device })} />}
+      {tab === 'Profile' && <InviteCard code={me.code} status={() => api('/api/invite', token)} redeem={(code, device) => api('/api/invite', token, 'POST', { code, device })} />}
       <Nav items={main} value={tab} onPick={setTab} />
     </View>
   );
@@ -301,6 +302,7 @@ function RoomFrame({ image, theme, children }: { image: number | null; theme: nu
 }
 
 function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin: () => void; update: ReturnType<typeof useAutoUpdate>; onGo: (id: string) => void; room: Room; token: string; owner: boolean; onExit: () => void }) {
+  const [playing, setPlaying] = useState(false);
   const [info, setInfo] = useState<Room>(room);
   const [seats, setSeats] = useState<Seat[]>([]);
   const [people, setPeople] = useState<Member[]>([]);
@@ -492,9 +494,12 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
         <View style={s.bar}>
           <View style={{ flex: 1 }}><Field placeholder="Say something" value={text} onChangeText={setText} onSubmitEditing={say} /></View>
           {['😊', muted ? '🔇' : '🎙', '🎮', '🎁'].map((icon, i) => (
-            <Pressable key={i} style={({ pressed }) => [s.orb, pressed && { transform: [{ scale: 0.88 }] }]} onPress={[() => setEmoji(!emoji), mute, soon, () => setGifts(!gifts)][i]}><Text style={s.icon}>{icon}</Text></Pressable>
+            <Pressable key={i} style={({ pressed }) => [s.orb, pressed && { transform: [{ scale: 0.88 }] }]} onPress={[() => setEmoji(!emoji), mute, () => setPlaying(true), () => setGifts(!gifts)][i]}><Text style={s.icon}>{icon}</Text></Pressable>
           ))}
         </View>
+        <Modal visible={playing} animationType="slide" onRequestClose={() => setPlaying(false)}>
+          <ScrollView style={{ backgroundColor: '#12062a' }}><Button title="✕ Back to room" onPress={() => setPlaying(false)} /><GameHub request={(path, method, body) => api(path, token, method, body)} /></ScrollView>
+        </Modal>
         <View style={s.dock}>
           <View style={s.dockBox}><Arena pk={pk} ask={ask} note={note} team={mod ? () => call('pk', { team: true }).catch(fail) : undefined} start={(no) => call('pk', { no }).then((r) => setNote(r.wait || '')).catch(fail)} accept={() => call('pkaccept').then(() => setAsk('')).catch(fail)} /></View>
           <View style={s.dockBox}><BagButton send={(amount) => call('bag', { amount }).catch(fail)} /></View>

@@ -10,6 +10,7 @@ const SEATS: usize = 12; // web page and unlisted rooms
 const MAX_PEOPLE: usize = 100;
 mod family;
 mod store;
+mod games;
 mod recharge;
 mod auth;
 mod roles;
@@ -627,7 +628,7 @@ impl Room {
 
 // only ids matter for the directory; strip characters that would break the URL
 /// Ready-made rooms: number and country. 786 is the Official room, the rest are CS rooms.
-const CLUBS: [(&str, &str); 14] = [("786", "Official"), ("333", "Pakistan"), ("111", "India"), ("222", "Nepal"), ("444", "Bangladesh"), ("555", "Saudi Arabia"), ("666", "UAE"), ("777", "UK"), ("888", "USA"), ("999", "China"), ("121", "Turkey"), ("131", "Malaysia"), ("141", "Indonesia"), ("151", "Bhutan")];
+const CLUBS: [(&str, &str); 15] = [("786", "Official"), ("100", "Global"), ("333", "Pakistan"), ("111", "India"), ("222", "Nepal"), ("444", "Bangladesh"), ("555", "Saudi Arabia"), ("666", "UAE"), ("777", "UK"), ("888", "USA"), ("999", "China"), ("121", "Turkey"), ("131", "Malaysia"), ("141", "Indonesia"), ("151", "Bhutan")];
 
 fn uuid_safe(room: &str) -> String {
     room.chars().filter(|c| c.is_ascii_alphanumeric()).collect()
@@ -810,6 +811,8 @@ impl Directory {
             let coins = self.coins(uid).await;
             self.set_coins(uid, coins.saturating_add(amount.saturating_mul(10)).min(roles::ENDLESS)).await?;
         }
+        let spent: u64 = self.load(format!("spent:{uid}")).await.unwrap_or(0);
+        self.write(format!("spent:{uid}"), &spent.saturating_add(amount)).await?; // wealth
         let total: u64 = self.load(format!("clubxp:{room}")).await.unwrap_or(0);
         self.write(format!("clubxp:{room}"), &total.saturating_add(amount)).await?;
         let key = format!("gifters:{room}");
@@ -836,7 +839,7 @@ impl Directory {
     async fn badges(&self, uid: &str) -> Vec<String> {
         let mut list: Vec<String> = self.load(format!("badge:{uid}")).await.unwrap_or_default();
         let role = self.role(uid).await;
-        if self.owner(uid).await { list.push("owner".into()); }
+        if self.owner(uid).await { list.push("owner".into()); list.push("ownerframe".into()); }
         if role == roles::OFFICIAL { list.push("official".into()); }
         if self.app_cs(uid).await && !list.iter().any(|b| b == "cs") { list.push("cs".into()); }
         if role == roles::SELLER || role == roles::OFFICIAL_SELLER { list.push("coinseller".into()); }
@@ -870,6 +873,18 @@ impl Directory {
     }
 
     async fn room_list(&self) -> Result<Value> {
+            // One-time clean start requested by the owner: removes every user club. Official and CS clubs stay.
+            if self.load::<bool>("wiped:v1".to_string()).await != Some(true) {
+                for prefix in ["room:", "clubroles:", "clubxp:", "gifters:"] {
+                    let old = self.state.storage().list_with_options(ListOptions::new().prefix(prefix)).await?;
+                    for key in old.keys() {
+                        if let Some(k) = key?.as_string() {
+                            if !CLUBS.iter().any(|c| k == format!("{prefix}{}", c.0)) { self.state.storage().delete(&k).await?; }
+                        }
+                    }
+                }
+                self.write("wiped:v1".to_string(), &true).await?;
+            }
             let map = self.state.storage().list_with_options(ListOptions::new().prefix("room:")).await?;
             let mut rooms = Vec::new();
             for key in map.keys() {
@@ -1182,6 +1197,32 @@ impl DurableObject for Directory {
             self.write(format!("inv:{uid}"), &inv).await?;
             return self.store_view(&uid).await;
         }
+        if path == "/api/games" && method == Method::Get {
+            let spent: u64 = self.load(format!("spent:{uid}")).await.unwrap_or(0);
+            let eligible = games::exempt(&self.role(&uid).await) || self.app_cs(&uid).await || spent >= games::NEED_SPENT;
+            let week = games::week(Date::now().as_millis());
+            let t = |g: &str| games::table(g, week);
+            return Response::from_json(&json!({ "eligible": eligible, "need": games::NEED_TEXT, "coins": self.coins(&uid).await, "week": week + 1, "odds": { "spin": t("spin"), "slots": t("slots"), "candy": t("candy") } }));
+        }
+        // The server draws the result and moves the coins; the app only animates it.
+        if path == "/api/games/play" && method == Method::Post {
+            let role = self.role(&uid).await;
+            let spent: u64 = self.load(format!("spent:{uid}")).await.unwrap_or(0);
+            if !games::exempt(&role) && !self.app_cs(&uid).await && spent < games::NEED_SPENT { return fail(games::NEED_TEXT, 403); }
+            let game = field("game", 8);
+            let bet = body["bet"].as_u64().unwrap_or(0);
+            if !(games::MIN_BET..=games::MAX_BET).contains(&bet) { return fail("Choose a bet from 100 to 100,000", 400); }
+            let week = games::week(Date::now().as_millis());
+            let Some(table) = games::table(&game, week) else { return fail("Unknown game", 400) };
+            let multiplier = loop {
+                if let Some(m) = games::draw(&table, uuid::Uuid::new_v4().as_u128() as u32) { break m; }
+            };
+            let Some(left) = self.coins(&uid).await.checked_sub(bet) else { return fail("Not enough coins", 400) };
+            let win = bet * multiplier;
+            let coins = left.saturating_add(win).min(roles::ENDLESS);
+            self.set_coins(&uid, coins).await?;
+            return Response::from_json(&json!({ "multiplier": multiplier, "win": win, "coins": coins, "week": week + 1, "odds": table }));
+        }
         // One request gives the app everything it needs when it opens.
         if (path == "/api/me" || path == "/api/boot") && method == Method::Get {
             let ip = req.headers().get("CF-IPCountry")?.unwrap_or_default();
@@ -1246,6 +1287,11 @@ impl DurableObject for Directory {
             self.write(format!("official:{who}"), &(body["remove"].as_bool() != Some(true))).await?;
             return Response::from_json(&json!({}));
         }
+        if path == "/api/invite" && method == Method::Get {
+            let used = self.load::<String>(format!("invby:{uid}")).await.is_some();
+            let invited: u64 = self.load(format!("invcount:{uid}")).await.unwrap_or(0);
+            return Response::from_json(&json!({ "used": used, "invited": invited, "earned": invited * 1_000 }));
+        }
         // Invite code = the inviter's public ID. One reward per account and per phone.
         if path == "/api/invite" && method == Method::Post {
             let text = |k: &str| body[k].as_str().unwrap_or_default().trim().to_lowercase();
@@ -1259,6 +1305,11 @@ impl DurableObject for Directory {
             self.write(format!("viptill:{uid}"), &(Date::now().as_millis() + 7 * store::DAY)).await?;
             let coins = self.coins(&uid).await;
             self.set_coins(&uid, coins.saturating_add(30_000)).await?;
+            // The inviter gets 1,000 coins for each friend.
+            let count: u64 = self.load(format!("invcount:{from}")).await.unwrap_or(0);
+            self.write(format!("invcount:{from}"), &(count + 1)).await?;
+            let theirs = self.coins(&from).await;
+            self.set_coins(&from, theirs.saturating_add(1_000).min(roles::ENDLESS)).await?;
             return Response::from_json(&json!({}));
         }
         if path == "/api/selfie" && method == Method::Post {
