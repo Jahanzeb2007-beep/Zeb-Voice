@@ -143,7 +143,7 @@ export function Recharge({ request, onBack }: { request: (path: string, method?:
 
 const s = StyleSheet.create({
   fill: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 },
-  bold: { color: '#fff', fontWeight: '700', fontSize: 16 }, dark: { color: '#04231a', fontWeight: '800', fontSize: 16 },
+  bold: { color: '#fff', fontWeight: '700', fontSize: 16 }, dark: { color: '#140b26', fontWeight: '800', fontSize: 16 },
   dim: { color: C.dim, textAlign: 'center' }, credit: { color: C.dim, textAlign: 'center', fontSize: 10, textDecorationLine: 'underline' },
   tabs: { flexDirection: 'row', gap: 10, alignItems: 'center', marginBottom: 8 },
   back: { width: 40, height: 40, borderRadius: 20, backgroundColor: C.card, alignItems: 'center', justifyContent: 'center' },
@@ -152,7 +152,7 @@ const s = StyleSheet.create({
   card: { width: '48.5%', alignItems: 'center', backgroundColor: C.card, borderRadius: 20, borderWidth: 2, borderColor: '#1f5c43', padding: 10, marginBottom: 10, overflow: 'hidden' },
   best: { backgroundColor: '#3d3408', borderColor: C.gold },
   on: { borderColor: C.gold, backgroundColor: C.green },
-  ribbon: { position: 'absolute', left: 0, top: 0, backgroundColor: C.gold, color: '#04231a', fontSize: 10, fontWeight: '800', padding: 4, borderBottomRightRadius: 10 },
+  ribbon: { position: 'absolute', left: 0, top: 0, backgroundColor: C.gold, color: '#140b26', fontSize: 10, fontWeight: '800', padding: 4, borderBottomRightRadius: 10 },
   tick: { position: 'absolute', right: 8, top: 6, color: C.gold, fontSize: 20, fontWeight: '800' },
   shine: { position: 'absolute', top: -40, bottom: -40, left: 0, width: 36, backgroundColor: 'rgba(255,255,255,0.12)' },
   disc: { position: 'absolute', width: 40, height: 13, borderRadius: 20, backgroundColor: '#f3bd3b', borderWidth: 2, borderColor: '#a86f0c' },

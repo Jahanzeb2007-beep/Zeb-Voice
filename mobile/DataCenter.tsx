@@ -86,7 +86,7 @@ const s = StyleSheet.create({
   text: { color: '#fff', fontWeight: '700', textAlign: 'center' }, dim: { color: C.dim, marginTop: 4 }, gold: { color: C.gold, fontWeight: '800', marginTop: 4 },
   big: { color: '#fff', fontSize: 24, fontWeight: '800' },
   card: { backgroundColor: C.card, borderRadius: 18, padding: 14, marginBottom: 10 },
-  input: { backgroundColor: '#04231a', color: '#fff', borderRadius: 14, paddingHorizontal: 14, paddingVertical: 10, marginTop: 8 },
+  input: { backgroundColor: '#140b26', color: '#fff', borderRadius: 14, paddingHorizontal: 14, paddingVertical: 10, marginTop: 8 },
   button: { backgroundColor: C.green, borderRadius: 20, padding: 12, marginTop: 10 },
   row: { flexDirection: 'row', gap: 8, marginTop: 8 },
   chip: { flex: 1, borderWidth: 1, borderColor: C.gold, borderRadius: 16, padding: 10 }, on: { backgroundColor: C.green },

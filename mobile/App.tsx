@@ -6,6 +6,8 @@ import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { mediaDevices, MediaStream, RTCPeerConnection } from 'react-native-webrtc';
 import { Page, soon } from './screens';
 import { C } from './theme';
+import { FireSeat } from './LuxeFx';
+import { BOOST, levels, lowData, MIC } from './voice';
 import { FamilyScreen } from './family';
 import { Tasks } from './familyhome';
 import { RoomBackground } from './RoomBackground';
@@ -41,7 +43,7 @@ function Button({ title, onPress }: { title: string; onPress: () => void }) {
   return <Pressable style={s.button} onPress={onPress}><Text style={s.bold}>{title}</Text></Pressable>;
 }
 function Field(p: React.ComponentProps<typeof TextInput>) {
-  return <TextInput style={s.input} placeholderTextColor="#9fc4b0" {...p} />;
+  return <TextInput style={s.input} placeholderTextColor="#c3b3dc" {...p} />;
 }
 function Choices<T extends string | number>({ items, value, onPick }: { items: T[]; value?: T; onPick: (v: T) => void }) {
   return (
@@ -217,6 +219,8 @@ function RoomScreen({ room, token, owner, onExit }: { room: Room; token: string;
   const [lines, setLines] = useState<Line[]>([]);
   const [text, setText] = useState('');
   const [muted, setMuted] = useState(false);
+  const [talking, setTalking] = useState('');
+  const [emoji, setEmoji] = useState(false);
   const [edit, setEdit] = useState<(Room & { image?: string }) | null>(null);
   const [version, setVersion] = useState(Date.now());
   const [worn, setWorn] = useState<Worn>({});
@@ -233,12 +237,19 @@ function RoomScreen({ room, token, owner, onExit }: { room: Room; token: string;
     const key = ++live.current.key;
     setLines((old) => [...old.slice(-49), { key, name, uid, text: line }]);
   };
+  const mutedRef = useRef(false);
+  mutedRef.current = muted;
+  useEffect(() => {
+    const t = setInterval(() => { const l = live.current; levels(l.out, l.inp, l.sid, mutedRef.current, l.tracks || {}).then(setTalking).catch(() => {}); }, 350);
+    return () => clearInterval(t);
+  }, []);
   const stop = () => {
     const l = live.current;
     l.mic?.getTracks().forEach((t: any) => t.stop()); l.out?.close(); l.mic = l.out = null; l.sid = l.seat = undefined; setMuted(false);
   };
   const listen = async (sid: string) => {
     const pc = live.current.inp;
+    live.current.pulling = sid;
     const { offer } = await call('pull', { sid });
     await pc.setRemoteDescription(offer);
     await pc.setLocalDescription(await pc.createAnswer());
@@ -251,7 +262,9 @@ function RoomScreen({ room, token, owner, onExit }: { room: Room; token: string;
     l.ws = ws;
     const ping = setInterval(() => ws.readyState === 1 && ws.send('ping'), 30000);
     ws.onopen = async () => {
-      try { l.ice = [(await call('ice')).iceServers].flat(); l.inp = newPc(); await call('state'); } catch (e) { fail(e); }
+      try { l.ice = [(await call('ice')).iceServers].flat(); l.inp = newPc(); l.tracks = {};
+        l.inp.addEventListener('track', (ev: any) => { l.tracks[ev.track.id] = l.pulling; ev.track._setVolume?.(BOOST); });
+        await call('state'); } catch (e) { fail(e); }
     };
     ws.onclose = () => add('System', null, 'Disconnected. Leave and join again.');
     ws.onmessage = (e) => {
@@ -286,12 +299,12 @@ function RoomScreen({ room, token, owner, onExit }: { room: Room; token: string;
     if (allowed !== 'granted') throw new Error('Microphone permission is needed');
     const pc = (l.out = newPc());
     try {
-      l.mic = (await mediaDevices.getUserMedia({ audio: true })) as MediaStream;
+      l.mic = (await mediaDevices.getUserMedia(MIC)) as MediaStream;
       const tx = pc.addTransceiver(l.mic.getAudioTracks()[0], { direction: 'sendonly' });
       await pc.setLocalDescription(await pc.createOffer({}));
       const { answer, sid } = await call('push', { seat, mid: tx.mid, sdp: pc.localDescription.sdp });
       l.sid = sid; l.seat = seat;
-      answer.sdp = answer.sdp.replace('useinbandfec=1', 'useinbandfec=1;usedtx=1');
+      answer.sdp = lowData(answer.sdp);
       pc.addEventListener('connectionstatechange', () => { if (pc.connectionState === 'connected') call('live'); });
       await pc.setRemoteDescription(answer);
     } catch (e) { stop(); call('leave'); throw e; }
@@ -321,8 +334,10 @@ function RoomScreen({ room, token, owner, onExit }: { room: Room; token: string;
         <View style={s.wrap}>
           {seats.map((seat, i) => (
             <Pressable key={i} style={s.seat} onPress={() => take(i).catch(fail)}>
+              <FireSeat talking={!!seat?.sid && talking.split(',').includes(seat.sid)}>
               {seat?.uid && worn[seat.uid] ? <Avatar source={picture('avatar', seat.uid)} size={42} frame={worn[seat.uid]} /> : (
               <View style={s.circle}>{seat?.uid ? <Image style={s.avatar} source={picture('avatar', seat.uid)} /> : <Text style={s.heart}>{seat ? '🎙' : '♡'}</Text>}</View>)}
+              </FireSeat>
               <Text style={s.text} numberOfLines={1}>{seat?.name || `No. ${i + 1}`}</Text>
             </Pressable>
           ))}
@@ -335,9 +350,12 @@ function RoomScreen({ room, token, owner, onExit }: { room: Room; token: string;
             </View>
           ))}
         </ScrollView>
+        {emoji && <View style={s.panel}><Text style={s.active}>Emojis</Text><Text style={s.dim}>Coming soon</Text></View>}
         <View style={s.bar}>
           <View style={{ flex: 1 }}><Field placeholder="Say something" value={text} onChangeText={setText} onSubmitEditing={say} /></View>
-          <Button title={muted ? '🔇' : '🎙'} onPress={mute} />
+          {['😊', muted ? '🔇' : '🎙', '🎮', '🎁'].map((icon, i) => (
+            <Pressable key={i} style={({ pressed }) => [s.orb, pressed && { transform: [{ scale: 0.88 }] }]} onPress={[() => setEmoji(!emoji), mute, soon, soon][i]}><Text style={s.icon}>{icon}</Text></Pressable>
+          ))}
         </View>
       </View>
       <Modal visible={!!edit} transparent animationType="slide" onRequestClose={() => setEdit(null)}>
@@ -364,30 +382,31 @@ function RoomScreen({ room, token, owner, onExit }: { room: Room; token: string;
 }
 
 const s = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#04231a', paddingTop: 44, paddingHorizontal: 10, paddingBottom: 28 },
-  shade: { flex: 1, backgroundColor: 'rgba(2,20,14,0.25)', paddingTop: 44, paddingHorizontal: 10, paddingBottom: 28 },
+  orb: { width: 46, height: 46, borderRadius: 23, marginLeft: 6, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(80,28,92,0.85)', borderWidth: 1, borderColor: '#ffd36b', elevation: 8 },
+  screen: { flex: 1, experimental_backgroundImage: 'linear-gradient(180deg, #3a1248 0%, #17102f 45%, #0b0a1e 100%)', backgroundColor: '#140b26', paddingTop: 44, paddingHorizontal: 10, paddingBottom: 28 },
+  shade: { flex: 1, backgroundColor: 'rgba(18,6,34,0.3)', paddingTop: 44, paddingHorizontal: 10, paddingBottom: 28 },
   fill: { flex: 1, justifyContent: 'space-between' },
-  heading: { color: '#e7b84b', fontSize: 22, fontWeight: '700', marginBottom: 8 },
-  text: { color: '#fff' }, bold: { color: '#fff', fontWeight: '700' }, dim: { color: '#9fc4b0' }, name: { color: '#e7b84b', fontWeight: '700' },
-  input: { backgroundColor: 'rgba(11,59,42,0.85)', color: '#fff', borderRadius: 22, paddingHorizontal: 16, paddingVertical: 10, marginVertical: 4 },
-  button: { backgroundColor: '#0f7a45', borderRadius: 22, paddingHorizontal: 16, paddingVertical: 10, margin: 3, alignItems: 'center' },
+  heading: { color: '#ffd36b', fontSize: 22, fontWeight: '700', marginBottom: 8 },
+  text: { color: '#fff' }, bold: { color: '#fff', fontWeight: '700' }, dim: { color: '#c3b3dc' }, name: { color: '#ffd36b', fontWeight: '700' },
+  input: { backgroundColor: 'rgba(48,26,78,0.88)', color: '#fff', borderRadius: 22, paddingHorizontal: 16, paddingVertical: 10, marginVertical: 4 },
+  button: { backgroundColor: '#b3246b', borderRadius: 22, paddingHorizontal: 16, paddingVertical: 10, margin: 3, alignItems: 'center' },
   wrap: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', marginVertical: 8 },
-  chip: { borderWidth: 1, borderColor: '#2f7a58', borderRadius: 18, paddingHorizontal: 12, paddingVertical: 8, margin: 4 },
-  selected: { backgroundColor: '#0f7a45' },
-  tile: { width: '31.8%', aspectRatio: 1, margin: '0.75%', borderRadius: 14, borderWidth: 2, borderColor: '#e7b84b', overflow: 'hidden', backgroundColor: '#0b3b2a' },
+  chip: { borderWidth: 1, borderColor: '#6d4a93', borderRadius: 18, paddingHorizontal: 12, paddingVertical: 8, margin: 4 },
+  selected: { backgroundColor: '#b3246b' },
+  tile: { elevation: 10, shadowColor: '#ff4fa3', width: '31.8%', aspectRatio: 1, margin: '0.75%', borderRadius: 14, borderWidth: 2, borderColor: '#ffd36b', overflow: 'hidden', backgroundColor: '#2a1745' },
   tag: { color: '#fff', backgroundColor: 'rgba(0,0,0,0.5)', alignSelf: 'flex-start', borderRadius: 8, paddingHorizontal: 6, margin: 4 },
-  floating: { position: 'absolute', right: 8, bottom: 12, backgroundColor: '#0f7a45', borderRadius: 28, padding: 16 },
+  floating: { position: 'absolute', right: 8, bottom: 12, backgroundColor: '#b3246b', borderRadius: 28, padding: 16 },
   header: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  cover: { width: 48, height: 48, borderRadius: 12, backgroundColor: '#0b3b2a' },
+  cover: { width: 48, height: 48, borderRadius: 12, backgroundColor: '#2a1745' },
   seat: { width: '25%', alignItems: 'center', marginBottom: 10 },
-  circle: { width: 62, height: 62, borderRadius: 31, borderWidth: 2, borderColor: '#e7b84b', backgroundColor: 'rgba(4,50,35,0.8)', alignItems: 'center', justifyContent: 'center' },
-  heart: { color: '#e7b84b', fontSize: 28 },
-  avatar: { width: 58, height: 58, borderRadius: 29, backgroundColor: '#0b3b2a' },
+  circle: { width: 62, height: 62, borderRadius: 31, borderWidth: 2, borderColor: '#ffd36b', backgroundColor: 'rgba(52,22,70,0.8)', alignItems: 'center', justifyContent: 'center' },
+  heart: { color: '#ffd36b', fontSize: 28 },
+  avatar: { width: 58, height: 58, borderRadius: 29, backgroundColor: '#2a1745' },
   small: { width: 30, height: 30, borderRadius: 15 },
   line: { flexDirection: 'row', gap: 8, alignItems: 'center', alignSelf: 'flex-start', backgroundColor: 'rgba(0,0,0,0.4)', borderRadius: 12, padding: 8, marginTop: 6 },
   bar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around' },
   center: { alignItems: 'center', margin: 8 },
-  sheet: { marginTop: 'auto', backgroundColor: '#062d20', padding: 18, paddingBottom: 36, borderTopLeftRadius: 24, borderTopRightRadius: 24 },
+  sheet: { marginTop: 'auto', backgroundColor: '#1d1036', padding: 18, paddingBottom: 36, borderTopLeftRadius: 24, borderTopRightRadius: 24 },
   thumb: { width: 70, height: 124, borderRadius: 12, margin: 4 },
   icon: { fontSize: 24, textAlign: 'center' },
   top: { flex: 1, alignItems: 'center', backgroundColor: C.card, borderColor: C.gold, borderWidth: 1, borderRadius: 14, padding: 12, marginBottom: 6 },
@@ -397,5 +416,5 @@ const s = StyleSheet.create({
   grid: { flexDirection: 'row', flexWrap: 'wrap' },
   cell: { width: '25%', alignItems: 'center', marginTop: 14 },
   nav: { flexDirection: 'row', justifyContent: 'space-around', borderTopWidth: 1, borderColor: C.gold },
-  chosen: { borderWidth: 3, borderColor: '#e7b84b' },
+  chosen: { borderWidth: 3, borderColor: '#ffd36b' },
 });

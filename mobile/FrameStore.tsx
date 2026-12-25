@@ -96,5 +96,5 @@ const s = StyleSheet.create({
   chosen: { borderColor: C.gold },
   row: { flexDirection: 'row', gap: 6, marginVertical: 4 },
   plan: { flex: 1, borderWidth: 2, borderColor: C.card, borderRadius: 12, padding: 6 },
-  button: { flex: 1, backgroundColor: '#0f7a45', borderRadius: 22, padding: 12 },
+  button: { flex: 1, backgroundColor: '#b3246b', borderRadius: 22, padding: 12 },
 });
