@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Alert, Button, Linking, Text, TextInput, View } from 'react-native';
+import { Alert, Button, Linking, Text, TextInput, ToastAndroid, View } from 'react-native';
 import { GoogleSignin } from '@react-native-google-signin/google-signin';
 import { BUILD } from './build';
 
@@ -7,23 +7,36 @@ GoogleSignin.configure({ webClientId: '773316307877-2qmbb8q2f6mctg7g5snb0hsvu415
 const LATEST = 'https://api.github.com/repos/Jahanzeb2007-beep/Zeb-Voice/releases/latest';
 const fail = (e: any) => Alert.alert('Problem', e.message);
 
-let asked = 0; // ask once per new version while the app stays open
-
-export async function checkUpdate(manual = false) {
-  const r = await (await fetch(LATEST)).json();
+// Returns the newer release, or null when this app is already the latest.
+async function latest() {
+  const res = await fetch(LATEST);
+  if (!res.ok) throw new Error('Update check nahi ho saka. Thodi der baad try karein.');
+  const r = await res.json();
   const n = Number(String(r.tag_name || '').slice(1));
-  if (n > BUILD && r.assets?.[0]) {
-    if (!manual && n === asked) return;
-    asked = n;
-    Alert.alert('Update available', `Version ${n} is ready.`, [{ text: 'Later' }, { text: 'Update now', onPress: () => Linking.openURL(r.assets[0].browser_download_url) }]);
-  } else if (manual) Alert.alert('Zeb Voice', 'No update found.');
+  return n > BUILD && r.assets?.[0] ? { n, url: r.assets[0].browser_download_url as string } : null;
+}
+
+let told = 0; // show the popup once per new version while the app stays open
+
+// A short popup only; the app keeps working if the user does not update.
+export async function notifyUpdate() {
+  const u = await latest();
+  if (!u || u.n === told) return;
+  told = u.n;
+  ToastAndroid.show('Naya update aa gaya hai. Settings mein "Update now" dabayein.', ToastAndroid.SHORT);
 }
 
 export default function Settings({ login, logout }: { login: (body: object) => Promise<void>; logout: () => Promise<void> }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
-  useEffect(() => { checkUpdate().catch(() => {}); }, []);
+  const [update, setUpdate] = useState<Awaited<ReturnType<typeof latest>>>(null);
+  useEffect(() => { latest().then(setUpdate).catch(() => {}); }, []);
+  const check = async () => {
+    const u = await latest();
+    setUpdate(u);
+    if (!u) Alert.alert('Zeb Voice', 'This is the latest version ✅');
+  };
   const run = (f: () => Promise<unknown>) => { setBusy(true); f().catch(fail).finally(() => setBusy(false)); };
   const google = async () => {
     await GoogleSignin.hasPlayServices();
@@ -40,7 +53,9 @@ export default function Settings({ login, logout }: { login: (body: object) => P
       <Button disabled={busy} title="Create email account" onPress={() => run(() => login({ email, password, create: true }))} />
       <Button disabled={busy} title="Log out" onPress={() => run(async () => { await GoogleSignin.signOut(); await logout(); })} />
       <Text style={{ color: '#888' }}>Build {BUILD}</Text>
-      <Button title="Check for update" onPress={() => checkUpdate(true).catch(fail)} />
+      {update
+        ? <Button title={`Update now (Version ${update.n})`} onPress={() => Linking.openURL(update.url).catch(fail)} />
+        : <Button title="Check for update" onPress={() => check().catch(fail)} />}
     </View>
   );
 }

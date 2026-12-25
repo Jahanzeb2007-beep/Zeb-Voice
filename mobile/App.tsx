@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Alert, AppState, BackHandler, FlatList, Image, ImageBackground, Modal, PermissionsAndroid, ScrollView, StatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Nav, Pressable, Reveal, Sparkles } from './Motion';
 import * as SecureStore from 'expo-secure-store';
-import Settings, { checkUpdate } from './Settings';
+import Settings, { notifyUpdate } from './Settings';
 import * as ImagePicker from 'expo-image-picker';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { mediaDevices, MediaStream, RTCPeerConnection } from 'react-native-webrtc';
@@ -86,7 +86,7 @@ export default function App() {
     })().catch(fail);
   }, []);
   useEffect(() => {
-    const check = () => { checkUpdate().catch(() => {}); };
+    const check = () => { notifyUpdate().catch(() => {}); };
     check();
     const h = AppState.addEventListener('change', (state) => { if (state === 'active') check(); });
     return () => h.remove();
