@@ -9,6 +9,7 @@ import { C } from './theme';
 import { FamilyScreen } from './family';
 import { Tasks } from './familyhome';
 import { RoomBackground } from './RoomBackground';
+import { Avatar, FrameStore, Worn } from './FrameStore';
 
 const URL_ = 'https://zeb-voice.03440512068j.workers.dev';
 const BACKGROUNDS = [null, require('./assets/bg1.jpg'), require('./assets/bg2.jpg'), require('./assets/bg3.jpg')];
@@ -57,6 +58,9 @@ export default function App() {
   const [room, setRoom] = useState<Room | null>(null);
   const [photo, setPhoto] = useState<string>();
   const [version, setVersion] = useState(Date.now());
+
+  const [worn, setWorn] = useState('');
+  useEffect(() => { if (token && me.uid) api(`/api/worn?u=${me.uid}`, token).then((w: Worn) => setWorn(w[me.uid!] || '')).catch(() => {}); }, [token, me.uid, tab, room]);
 
   const load = () => api('/api/rooms', token).then((r) => { setRooms(r); setVersion(Date.now()); }).catch(fail);
   useEffect(() => {
@@ -130,7 +134,7 @@ export default function App() {
       ) : tab === 'Profile' ? (
         <ScrollView>
           <View style={s.header}>
-            <Image style={s.avatar} source={picture('avatar', me.uid || '', version)} />
+            <Avatar source={picture('avatar', me.uid || '', version)} size={58} frame={worn} />
             <Text style={[s.heading, { flex: 1 }]}>{me.username || 'Guest'}{me.family ? `  【${me.family}】` : ''}</Text>
             <Button title="Edit" onPress={() => setTab('Edit')} />
           </View>
@@ -166,6 +170,8 @@ export default function App() {
           <Choices items={[...Object.keys(FLAGS), 'Other']} value={me.country} onPick={(country) => setMe({ ...me, country })} />
           <Button title="Save profile" onPress={() => save().catch(fail)} />
         </ScrollView>
+      ) : tab === 'Store' || tab === 'Backpack' ? (
+        <FrameStore key={tab} mine={tab === 'Backpack'} photo={picture('avatar', me.uid || '', version)} request={(path, method, body) => api(path, token, method, body)} />
       ) : tab === 'Reward' ? (
         <Tasks request={(path, method, body) => api(path, token, method, body)} />
       ) : tab === 'Family' ? (
@@ -206,6 +212,9 @@ function RoomScreen({ room, token, owner, onExit }: { room: Room; token: string;
   const [muted, setMuted] = useState(false);
   const [edit, setEdit] = useState<(Room & { image?: string }) | null>(null);
   const [version, setVersion] = useState(Date.now());
+  const [worn, setWorn] = useState<Worn>({});
+  const seated = seats.map((x) => x?.uid).filter(Boolean).join(',');
+  useEffect(() => { if (seated) api(`/api/worn?u=${seated}`, token).then(setWorn).catch(() => {}); }, [seated]);
   const live = useRef<any>({ n: 0, key: 0, waiting: {}, heard: new Set(), known: new Set(), queue: Promise.resolve() });
 
   const call = (t: string, data: object = {}) => new Promise<any>((ok, no) => {
@@ -305,7 +314,8 @@ function RoomScreen({ room, token, owner, onExit }: { room: Room; token: string;
         <View style={s.wrap}>
           {seats.map((seat, i) => (
             <Pressable key={i} style={s.seat} onPress={() => take(i).catch(fail)}>
-              <View style={s.circle}>{seat?.uid ? <Image style={s.avatar} source={picture('avatar', seat.uid)} /> : <Text style={s.heart}>{seat ? '🎙' : '♡'}</Text>}</View>
+              {seat?.uid && worn[seat.uid] ? <Avatar source={picture('avatar', seat.uid)} size={42} frame={worn[seat.uid]} /> : (
+              <View style={s.circle}>{seat?.uid ? <Image style={s.avatar} source={picture('avatar', seat.uid)} /> : <Text style={s.heart}>{seat ? '🎙' : '♡'}</Text>}</View>)}
               <Text style={s.text} numberOfLines={1}>{seat?.name || `No. ${i + 1}`}</Text>
             </Pressable>
           ))}

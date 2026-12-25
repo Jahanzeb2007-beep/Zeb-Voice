@@ -9,9 +9,11 @@ const PAGE: &str = include_str!("../index.html");
 const SEATS: usize = 12; // web page and unlisted rooms
 const MAX_PEOPLE: usize = 100;
 mod family;
+mod store;
 const FAMILY_COST: u64 = 100_000;
-// TESTING ONLY: coins every user starts with, until a real wallet exists. Set to 0 before launch.
-const START_COINS: u64 = 100_000;
+// TESTING ONLY: every account has endless coins. BEFORE LAUNCH set this to false and START_COINS to 0.
+const UNLIMITED_COINS: bool = true;
+const START_COINS: u64 = if UNLIMITED_COINS { 999_999_999 } else { 0 };
 
 fn directory(env: &Env) -> Result<Stub> {
     env.durable_object("DIR")?.id_from_name("main")?.get_stub()
@@ -386,6 +388,50 @@ impl Directory {
     }
 }
 
+#[derive(Serialize, Deserialize, Default)]
+struct Inventory {
+    owned: std::collections::HashMap<String, u64>,
+    worn: String,
+}
+
+impl Directory {
+    async fn inventory(&self, uid: &str) -> Inventory {
+        self.load(format!("inv:{uid}")).await.unwrap_or_default()
+    }
+
+    async fn coins(&self, uid: &str) -> u64 {
+        if UNLIMITED_COINS { return START_COINS; }
+        self.load(format!("coins:{uid}")).await.unwrap_or(START_COINS)
+    }
+
+    // Nothing is saved while testing, so nobody keeps test money after launch.
+    async fn set_coins(&self, uid: &str, left: u64) -> Result<()> {
+        if UNLIMITED_COINS { return Ok(()); }
+        self.write(format!("coins:{uid}"), &left).await
+    }
+
+    // The VIP system will write "svip:{uid}" (1-3); those frames then unlock by themselves.
+    async fn svip(&self, uid: &str) -> u64 {
+        self.load(format!("svip:{uid}")).await.unwrap_or(0)
+    }
+
+    async fn has_frame(&self, uid: &str, inv: &Inventory, id: &str) -> bool {
+        store::owns(id, inv.owned.get(id).copied(), self.svip(uid).await, Date::now().as_millis())
+    }
+
+    async fn store_view(&self, uid: &str) -> Result<Response> {
+        let mut inv = self.inventory(uid).await;
+        let (svip, now) = (self.svip(uid).await, Date::now().as_millis());
+        inv.owned.retain(|id, until| store::owns(id, Some(*until), svip, now));
+        for id in ["svip1", "svip2", "svip3"] {
+            if store::owns(id, None, svip, now) { inv.owned.insert(id.into(), 0); }
+        }
+        let worn = if inv.owned.contains_key(&inv.worn) { inv.worn } else { String::new() };
+        let coins = self.coins(uid).await;
+        Response::from_json(&json!({ "coins": coins, "owned": inv.owned, "worn": worn }))
+    }
+}
+
 impl DurableObject for Directory {
     fn new(state: State, _env: Env) -> Self {
         Self { state }
@@ -445,6 +491,16 @@ impl DurableObject for Directory {
             res.headers().clone().set("Content-Type", "image/jpeg")?;
             return Ok(res);
         }
+        if path == "/api/worn" && method == Method::Get {
+            let mut worn = serde_json::Map::new();
+            for id in query(&url, "u").unwrap_or_default().split(',').take(MAX_PEOPLE) {
+                let inv = self.inventory(id).await;
+                if !inv.worn.is_empty() && self.has_frame(id, &inv, &inv.worn).await {
+                    worn.insert(id.into(), inv.worn.into());
+                }
+            }
+            return Response::from_json(&worn);
+        }
         if path == "/api/register" && method == Method::Post {
             return Response::from_json(&json!({ "token": uuid::Uuid::new_v4().to_string() }));
         }
@@ -492,11 +548,40 @@ impl DurableObject for Directory {
             }
             list.sort_by(|a, b| b.weekly.cmp(&a.weekly));
             let mine = self.load::<String>(format!("myfamily:{uid}")).await;
-            let coins = self.load::<u64>(format!("coins:{uid}")).await.unwrap_or(START_COINS);
+            let coins = self.coins(&uid).await;
             return Response::from_json(&json!({ "list": list, "mine": mine, "coins": coins, "cost": FAMILY_COST, "applied": applied, "home": self.family_home(&uid).await }));
         }
         let body: Value = req.json().await.unwrap_or_default();
         let field = |k: &str, n: usize| cut(body[k].as_str().unwrap_or(""), n);
+        if path == "/api/store" && method == Method::Get {
+            return self.store_view(&uid).await;
+        }
+        if path == "/api/store/buy" && method == Method::Post {
+            let (id, plan) = (field("id", 20), field("plan", 4));
+            let mut inv = self.inventory(&uid).await;
+            let coins = self.coins(&uid).await;
+            let now = Date::now().as_millis();
+            return match store::buy(coins, inv.owned.get(&id).copied(), &id, &plan, now) {
+                Err(e) => fail(e, 400),
+                Ok((left, until)) => {
+                    inv.owned.insert(id.clone(), until);
+                    inv.worn = id;
+                    self.write(format!("inv:{uid}"), &inv).await?;
+                    self.set_coins(&uid, left).await?;
+                    self.store_view(&uid).await
+                }
+            };
+        }
+        if path == "/api/store/use" && method == Method::Post {
+            let id = field("id", 20); // empty = take the frame off
+            let mut inv = self.inventory(&uid).await;
+            if !id.is_empty() && !self.has_frame(&uid, &inv, &id).await {
+                return fail("You do not have this frame", 403);
+            }
+            inv.worn = id;
+            self.write(format!("inv:{uid}"), &inv).await?;
+            return self.store_view(&uid).await;
+        }
         if path == "/api/me" && method == Method::Put {
             let photo = body["photo"].as_str().filter(|p| p.len() <= 90_000).map(String::from);
             let profile = Profile {
@@ -526,7 +611,7 @@ impl DurableObject for Directory {
             if self.load::<String>(format!("myfamily:{uid}")).await.is_some() {
                 return fail("You already have a family", 400);
             }
-            let coins = self.load::<u64>(format!("coins:{uid}")).await.unwrap_or(START_COINS);
+            let coins = self.coins(&uid).await;
             if coins < FAMILY_COST {
                 return fail("Not enough coins", 400);
             }
@@ -537,7 +622,7 @@ impl DurableObject for Directory {
             }
             self.write(format!("family:{id}"), &family).await?;
             self.write(format!("myfamily:{uid}"), &id).await?;
-            self.write(format!("coins:{uid}"), &(coins - FAMILY_COST)).await?;
+            self.set_coins(&uid, (coins - FAMILY_COST)).await?;
             return Response::from_json(&family);
         }
         if path == "/api/rooms" && method == Method::Post {
