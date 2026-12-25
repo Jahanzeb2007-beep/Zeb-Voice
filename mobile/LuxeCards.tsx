@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Animated, Easing, Pressable, Text, View, ViewStyle, StyleProp } from 'react-native';
+import { Animated, Easing, Text, View, ViewStyle, StyleProp } from 'react-native';
+import { Pressable } from './Motion';
 
 function useLoop(ms: number) {
   const v = useRef(new Animated.Value(0)).current;

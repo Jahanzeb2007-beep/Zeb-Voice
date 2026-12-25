@@ -10,6 +10,13 @@ pub const COUNTRY: [(&str, u64); 13] = [
     ("india", 18_000), ("uk", 18_000), ("usa", 19_000), ("saudi", 20_000), ("pakistan", 20_000),
 ];
 
+/// Room themes: id, 7 day price, lifetime price.
+pub const THEMES: [(&str, u64, u64); 16] = [("t1", 25000, 1000000), ("t2", 90000, 3500000), ("t3", 80000, 3000000), ("t4", 45000, 1700000), ("t5", 30000, 1100000), ("t6", 55000, 2000000), ("t7", 50000, 1900000), ("t8", 100000, 4000000), ("t9", 28000, 1050000), ("t10", 70000, 2600000), ("t11", 95000, 3800000), ("t12", 65000, 2400000), ("t13", 85000, 3200000), ("t14", 40000, 1500000), ("t15", 35000, 1300000), ("t16", 60000, 2200000)];
+
+pub fn theme(id: &str) -> Option<(u64, u64)> {
+    THEMES.iter().find(|t| t.0 == id).map(|t| (t.1, t.2))
+}
+
 pub fn svip_level(id: &str) -> Option<u64> {
     match id { "svip1" => Some(1), "svip2" => Some(2), "svip3" => Some(3), _ => None }
 }
@@ -24,8 +31,10 @@ pub fn owns(id: &str, until: Option<u64>, svip: u64, now: u64) -> bool {
 
 /// Returns (coins left, new expiry).
 pub fn buy(coins: u64, until: Option<u64>, id: &str, plan: &str, now: u64) -> Result<(u64, u64), &'static str> {
-    let Some(&(_, week)) = COUNTRY.iter().find(|c| c.0 == id) else { return Err("This frame cannot be bought") };
-    let (price, days) = match plan { "7" => (week, 7), "30" => (MONTH_PRICE, 30), "life" => (LIFE_PRICE, 0), _ => return Err("Choose a plan") };
+    let frame = COUNTRY.iter().find(|c| c.0 == id).map(|c| (c.1, LIFE_PRICE));
+    let Some((week, life)) = theme(id).or(frame) else { return Err("This item cannot be bought") };
+    if theme(id).is_some() && plan == "30" { return Err("Choose a plan") }
+    let (price, days) = match plan { "7" => (week, 7), "30" => (MONTH_PRICE, 30), "life" => (life, 0), _ => return Err("Choose a plan") };
     if until == Some(0) { return Err("You already own it for life") }
     let left = coins.checked_sub(price).ok_or("Not enough coins")?;
     Ok((left, if days == 0 { 0 } else { until.unwrap_or(0).max(now) + days * DAY }))

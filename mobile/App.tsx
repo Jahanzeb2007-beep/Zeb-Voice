@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, BackHandler, FlatList, Image, ImageBackground, Modal, PermissionsAndroid, Pressable, ScrollView, StatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, BackHandler, FlatList, Image, ImageBackground, Modal, PermissionsAndroid, ScrollView, StatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Nav, Pressable, Reveal, Sparkles } from './Motion';
 import * as SecureStore from 'expo-secure-store';
 import * as ImagePicker from 'expo-image-picker';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { mediaDevices, MediaStream, RTCPeerConnection } from 'react-native-webrtc';
 import { Page, soon } from './screens';
 import { C } from './theme';
+import { ThemeBg, ThemeStore } from './Themes';
 import { FireSeat } from './LuxeFx';
 import { Luxe, TopCards } from './LuxeCards';
 import { BOOST, levels, lowData, MIC } from './voice';
@@ -19,7 +21,7 @@ import { Avatar, FrameStore, Worn } from './FrameStore';
 const URL_ = 'https://zeb-voice.03440512068j.workers.dev';
 const BACKGROUNDS = [null, require('./assets/bg1.jpg'), require('./assets/bg2.jpg'), require('./assets/bg3.jpg')];
 const FLAGS: Record<string, string> = { Pakistan: '🇵🇰', India: '🇮🇳', Bangladesh: '🇧🇩', 'Saudi Arabia': '🇸🇦', UAE: '🇦🇪', UK: '🇬🇧', USA: '🇺🇸' };
-type Room = { id: string; name: string; owner: string; count: number; country?: string; background?: number; seats?: number };
+type Room = { id: string; name: string; owner: string; count: number; country?: string; background?: number; bg_until?: number; seats?: number };
 type Seat = { name: string; uid: string | null; sid: string | null } | null;
 type Member = { id: string; name: string; uid: string | null };
 type Profile = { uid?: string; username?: string; dob?: string; country?: string; bio?: string; family?: string };
@@ -58,6 +60,7 @@ export default function App() {
   const [token, setToken] = useState('');
   const [me, setMe] = useState<Profile>({});
   const [tab, setTab] = useState('Home');
+  const [shop, setShop] = useState('Frames');
   const [sub, setSub] = useState('Popular');
   const [rooms, setRooms] = useState<Room[]>([]);
   const [room, setRoom] = useState<Room | null>(null);
@@ -105,6 +108,8 @@ export default function App() {
   return (
     <View style={s.screen}>
       <StatusBar barStyle="light-content" />
+      <Sparkles />
+      <Reveal key={tab} fill>
       {tab === 'Home' ? (
         <View style={{ flex: 1 }}>
           <View style={s.header}>
@@ -173,7 +178,10 @@ export default function App() {
           <Button title="Save profile" onPress={() => save().catch(fail)} />
         </ScrollView>
       ) : tab === 'Store' || tab === 'Backpack' ? (
-        <FrameStore key={tab} mine={tab === 'Backpack'} photo={picture('avatar', me.uid || '', version)} request={(path, method, body) => api(path, token, method, body)} />
+        <View style={{ flex: 1 }}>
+          {tab === 'Store' && <Choices items={['Frames', 'Themes']} value={shop} onPick={setShop} />}
+          {tab === 'Store' && shop === 'Themes' ? <ThemeStore request={(path, method, body) => api(path, token, method, body)} /> : <FrameStore key={tab} mine={tab === 'Backpack'} photo={picture('avatar', me.uid || '', version)} request={(path, method, body) => api(path, token, method, body)} />}
+        </View>
       ) : tab === 'Coins' ? (
         <Recharge request={(path, method, body) => api(path, token, method, body)} onBack={() => setTab('Profile')} />
       ) : tab === 'Data Center' ? (
@@ -196,16 +204,14 @@ export default function App() {
           <Page name={tab} />
         </View>
       )}
-      <View style={s.nav}>
-        {['🏠', '🎮', '🧭', '💬', '👤'].map((icon, n) => (
-          <Pressable key={main[n]} style={s.center} onPress={() => setTab(main[n])}><Text style={s.icon}>{icon}</Text><Text style={tab === main[n] ? s.active : s.dim}>{main[n]}</Text></Pressable>
-        ))}
-      </View>
+      </Reveal>
+      <Nav items={main} value={tab} onPick={setTab} />
     </View>
   );
 }
 
-function RoomFrame({ image, children }: { image: number | null; children: React.ReactNode }) {
+function RoomFrame({ image, theme, children }: { image: number | null; theme: number; children: React.ReactNode }) {
+  if (theme) return <ThemeBg bg={theme}>{children}</ThemeBg>;
   return image ? <ImageBackground style={s.fill} source={image}>{children}</ImageBackground> : <RoomBackground style={s.fill}>{children}</RoomBackground>;
 }
 
@@ -317,8 +323,9 @@ function RoomScreen({ room, token, owner, onExit }: { room: Room; token: string;
   };
 
   return (
-    <RoomFrame image={BACKGROUNDS[info.background || 0]}>
+    <RoomFrame image={BACKGROUNDS[info.background || 0] ?? null} theme={(info.background || 0) > 3 && (!info.bg_until || info.bg_until > Date.now()) ? info.background! : 0}>
       <View style={s.shade}>
+        <Sparkles />
         <View style={s.header}>
           <Image style={s.cover} source={picture('cover', info.id, version)} />
           <View style={{ flex: 1 }}>
@@ -341,10 +348,12 @@ function RoomScreen({ room, token, owner, onExit }: { room: Room; token: string;
         </View>
         <ScrollView style={{ flex: 1 }}>
           {lines.map((line) => (
-            <View key={line.key} style={s.line}>
+            <Reveal key={line.key}>
+            <View style={s.line}>
               {line.uid && <Image style={s.small} source={picture('avatar', line.uid)} />}
               <Text style={[s.text, { flexShrink: 1 }]}><Text style={s.name}>{line.name}  </Text>{line.text}</Text>
             </View>
+            </Reveal>
           ))}
         </ScrollView>
         {emoji && <View style={s.panel}><Text style={s.active}>Emojis</Text><Text style={s.dim}>Coming soon</Text></View>}
@@ -385,8 +394,8 @@ const s = StyleSheet.create({
   fill: { flex: 1, justifyContent: 'space-between' },
   heading: { color: '#ffd36b', fontSize: 22, fontWeight: '700', marginBottom: 8 },
   text: { color: '#fff' }, bold: { color: '#fff', fontWeight: '700' }, dim: { color: '#c3b3dc' }, name: { color: '#ffd36b', fontWeight: '700' },
-  input: { backgroundColor: 'rgba(48,26,78,0.88)', color: '#fff', borderRadius: 22, paddingHorizontal: 16, paddingVertical: 10, marginVertical: 4 },
-  button: { backgroundColor: '#b3246b', borderRadius: 22, paddingHorizontal: 16, paddingVertical: 10, margin: 3, alignItems: 'center' },
+  input: { borderWidth: 1, borderColor: 'rgba(255,211,107,0.5)', backgroundColor: 'rgba(48,26,78,0.88)', color: '#fff', borderRadius: 22, paddingHorizontal: 16, paddingVertical: 10, marginVertical: 4 },
+  button: { borderWidth: 1, borderColor: '#ffd36b', elevation: 8, backgroundColor: '#b3246b', borderRadius: 22, paddingHorizontal: 16, paddingVertical: 10, margin: 3, alignItems: 'center' },
   wrap: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', marginVertical: 8 },
   chip: { borderWidth: 1, borderColor: '#6d4a93', borderRadius: 18, paddingHorizontal: 12, paddingVertical: 8, margin: 4 },
   selected: { backgroundColor: '#b3246b' },
@@ -409,7 +418,7 @@ const s = StyleSheet.create({
   top: { flex: 1, alignItems: 'center', backgroundColor: C.card, borderColor: C.gold, borderWidth: 1, borderRadius: 14, padding: 12, marginBottom: 6 },
   sub: { paddingVertical: 10, paddingHorizontal: 8 },
   active: { color: C.gold, fontWeight: '700' },
-  panel: { backgroundColor: C.card, borderRadius: 20, padding: 14, marginTop: 10 },
+  panel: { borderWidth: 1, borderColor: 'rgba(255,211,107,0.45)', elevation: 8, backgroundColor: C.card, borderRadius: 20, padding: 14, marginTop: 10 },
   grid: { flexDirection: 'row', flexWrap: 'wrap' },
   cell: { width: '25%', alignItems: 'center', marginTop: 14 },
   nav: { flexDirection: 'row', justifyContent: 'space-around', borderTopWidth: 1, borderColor: C.gold },

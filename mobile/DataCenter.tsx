@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable } from './Motion';
 import { C } from './theme';
 
 type Seller = { uid: string; name: string; whatsapp: string; cnic: string; role: string };

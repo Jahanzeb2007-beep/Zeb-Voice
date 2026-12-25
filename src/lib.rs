@@ -349,6 +349,8 @@ fn seat_limit(info: &Value) -> usize {
 struct RoomInfo {
     country: String,
     background: u8,
+    #[serde(default)]
+    bg_until: u64,
     seats: u8,
     id: String,
     name: String,
@@ -614,7 +616,7 @@ impl DurableObject for Directory {
                 Err(e) => fail(e, 400),
                 Ok((left, until)) => {
                     inv.owned.insert(id.clone(), until);
-                    inv.worn = id;
+                    if store::theme(&id).is_none() { inv.worn = id; }
                     self.write(format!("inv:{uid}"), &inv).await?;
                     self.set_coins(&uid, left).await?;
                     self.store_view(&uid).await
@@ -682,6 +684,17 @@ impl DurableObject for Directory {
                 name = if prev.name.is_empty() { format!("{}'s room", user.username) } else { prev.name };
             }
             let seats = body["seats"].as_u64().map(|n| n as u8).filter(|n| [3, 5, 8].contains(n));
+            // 0-3 are free; 4 and above are bought themes t1..t16.
+            let (mut background, mut bg_until) = (prev.background, prev.bg_until);
+            if let Some(n) = body["background"].as_u64() {
+                let inv = self.inventory(&uid).await;
+                let id = format!("t{}", n.saturating_sub(3));
+                if n <= 3 {
+                    (background, bg_until) = (n as u8, 0);
+                } else if self.has_frame(&uid, &inv, &id).await {
+                    (background, bg_until) = (n as u8, inv.owned.get(&id).copied().unwrap_or(0));
+                }
+            }
             let room = RoomInfo {
                 id: uid.clone(),
                 name,
@@ -689,7 +702,8 @@ impl DurableObject for Directory {
                 country: user.country,
                 count: prev.count,
                 seats: seats.unwrap_or(if prev.seats == 0 { 8 } else { prev.seats }),
-                background: body["background"].as_u64().map_or(prev.background, |n| n.min(3) as u8),
+                background,
+                bg_until,
             };
             if let Some(image) = body["image"].as_str().filter(|i| i.len() <= 90_000) {
                 self.write(format!("cover:{uid}"), &image).await?;

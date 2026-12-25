@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Alert, FlatList, Image, ImageSourcePropType, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Alert, FlatList, Image, ImageSourcePropType, StyleSheet, Text, View } from 'react-native';
+import { Pressable } from './Motion';
 import { Image as Animated } from 'expo-image';
 import { FRAMES, FrameItem, LIFE_PRICE, MONTH_PRICE } from './frames';
 import { C } from './theme';

@@ -1,0 +1,18 @@
+export const THEMES = [
+  { id: 't1', bg: 4, name: 'Chandni Raat', week: 25000, life: 1000000, ar: 0.569, fx: 'glow:50,10;shimmer:50,78;petals', image: require('./assets/themes/t1.jpg') },
+  { id: 't2', bg: 5, name: 'Sher Takht', week: 90000, life: 3500000, ar: 0.562, fx: 'glow:50,6;glow:50,28;twinkle', image: require('./assets/themes/t2.jpg') },
+  { id: 't3', bg: 6, name: 'Shahi Seerhiyan', week: 80000, life: 3000000, ar: 0.667, fx: 'glow:50,22;candle:10,66;candle:88,66;candle:22,34;candle:78,34', image: require('./assets/themes/t3.jpg') },
+  { id: 't4', bg: 7, name: 'Campfire', week: 45000, life: 1700000, ar: 0.562, fx: 'fire:80,83;embers;notes:25,55', image: require('./assets/themes/t4.jpg') },
+  { id: 't5', bg: 8, name: 'Sunehri Safar', week: 30000, life: 1100000, ar: 0.563, fx: 'embers;twinkle', image: require('./assets/themes/t5.jpg') },
+  { id: 't6', bg: 9, name: 'Gothic Ishq', week: 55000, life: 2000000, ar: 0.559, fx: 'glow:50,45;petals', image: require('./assets/themes/t6.jpg') },
+  { id: 't7', bg: 10, name: 'Laal Chaand', week: 50000, life: 1900000, ar: 0.645, fx: 'glow:80,13;glow:22,60;petals', image: require('./assets/themes/t7.jpg') },
+  { id: 't8', bg: 11, name: 'Dil Roshni', week: 100000, life: 4000000, ar: 0.571, fx: 'glow:50,21;twinkle;candle:5,50;candle:95,50', image: require('./assets/themes/t8.jpg') },
+  { id: 't9', bg: 12, name: 'Saahil Shaam', week: 28000, life: 1050000, ar: 0.500, fx: 'glow:59,28;shimmer:58,55', image: require('./assets/themes/t9.jpg') },
+  { id: 't10', bg: 13, name: 'Shahi Jora', week: 70000, life: 2600000, ar: 0.572, fx: 'glow:20,31;glow:78,31;twinkle', image: require('./assets/themes/t10.jpg') },
+  { id: 't11', bg: 14, name: 'Sher Darbar', week: 95000, life: 3800000, ar: 0.667, fx: 'candle:50,18;candle:27,46;candle:73,46;candle:13,52;candle:87,52', image: require('./assets/themes/t11.jpg') },
+  { id: 't12', bg: 15, name: 'Rooh e Ishq', week: 65000, life: 2400000, ar: 0.563, fx: 'glow:52,32;petals;embers', image: require('./assets/themes/t12.jpg') },
+  { id: 't13', bg: 16, name: 'Laal Darbar', week: 85000, life: 3200000, ar: 0.562, fx: 'glow:52,3;petals;twinkle', image: require('./assets/themes/t13.jpg') },
+  { id: 't14', bg: 17, name: 'Barish Raqs', week: 40000, life: 1500000, ar: 0.563, fx: 'candle:15,18;rain;petals', image: require('./assets/themes/t14.jpg') },
+  { id: 't15', bg: 18, name: 'Guitar Sunset', week: 35000, life: 1300000, ar: 0.562, fx: 'glow:57,37;shimmer:55,55;notes:33,62', image: require('./assets/themes/t15.jpg') },
+  { id: 't16', bg: 19, name: 'Laal Takht', week: 60000, life: 2200000, ar: 0.667, fx: 'candle:21,73;candle:79,73;glow:50,55', image: require('./assets/themes/t16.jpg') },
+];

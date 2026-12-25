@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Animated, Easing, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, Animated, Easing, Image, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable } from './Motion';
 import { C } from './theme';
 import { FamilyHome } from './familyhome';
 

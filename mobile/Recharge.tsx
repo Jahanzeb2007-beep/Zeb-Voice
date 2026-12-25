@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Animated, Easing, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Animated, Easing, Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable } from './Motion';
 import { play } from './FrameFx';
 import { C } from './theme';
 

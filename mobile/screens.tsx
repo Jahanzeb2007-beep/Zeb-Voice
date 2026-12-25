@@ -1,4 +1,5 @@
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View, ViewStyle } from 'react-native';
+import { Alert, ScrollView, StyleSheet, Text, View, ViewStyle } from 'react-native';
+import { Pressable, Reveal } from './Motion';
 import { C } from './theme';
 import { RankBoard } from './LuxeCards';
 
@@ -47,15 +48,15 @@ const PAGES: Record<string, () => React.ReactNode> = {
 };
 
 export function Page({ name }: { name: string }) {
-  return <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 20 }}>{PAGES[name]?.()}</ScrollView>;
+  return <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 20 }}><Reveal key={name}>{PAGES[name]?.()}</Reveal></ScrollView>;
 }
 
 const g = StyleSheet.create({
   grow: { flex: 1, alignItems: 'flex-start' },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: C.card, borderRadius: 16, padding: 12, marginTop: 8 },
+  row: { borderWidth: 1, borderColor: 'rgba(255,211,107,0.45)', elevation: 8, flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: C.card, borderRadius: 16, padding: 12, marginTop: 8 },
   pill: { backgroundColor: C.green, borderRadius: 16, paddingHorizontal: 14, paddingVertical: 6 },
   grid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 10, marginTop: 10 },
-  tile: { backgroundColor: C.card, borderRadius: 14, padding: 14, alignItems: 'center', justifyContent: 'center' },
+  tile: { borderWidth: 1, borderColor: 'rgba(255,211,107,0.45)', elevation: 8, backgroundColor: C.card, borderRadius: 14, padding: 14, alignItems: 'center', justifyContent: 'center' },
   hero: { borderRadius: 22, padding: 20, marginTop: 8, borderBottomWidth: 4, borderColor: C.gold },
   chip: { borderWidth: 1, borderColor: C.gold, borderRadius: 18, paddingHorizontal: 14, paddingVertical: 8 },
   podium: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'center', gap: 10, marginVertical: 14 },
@@ -65,6 +66,6 @@ const g = StyleSheet.create({
   avatar: { width: 96, height: 96, borderRadius: 48, borderWidth: 3, borderColor: C.gold, backgroundColor: C.card, alignItems: 'center', justifyContent: 'center' },
   setting: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 16, borderBottomWidth: 1, borderColor: C.card },
   code: { borderWidth: 1, borderStyle: 'dashed', borderColor: C.gold, borderRadius: 16, padding: 18, marginTop: 12 },
-  chart: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-around', height: 120, backgroundColor: C.card, borderRadius: 16, padding: 12, marginVertical: 8 },
+  chart: { borderWidth: 1, borderColor: 'rgba(255,211,107,0.45)', elevation: 8, flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-around', height: 120, backgroundColor: C.card, borderRadius: 16, padding: 12, marginVertical: 8 },
   column: { width: 22, backgroundColor: C.gold, borderRadius: 6 },
 });
