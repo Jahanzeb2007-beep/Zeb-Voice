@@ -1,3 +1,4 @@
+import { DateField } from './DateField';
 import { useState } from 'react';
 import { Alert, FlatList, Image, Modal, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { GoogleSignin } from '@react-native-google-signin/google-signin';
@@ -88,8 +89,7 @@ export function ProfileSetup({ me, photo, upload, save }: { me: Me; photo: { uri
       <Text style={s.hint}>You can also upload it later from your profile.</Text>
       <TextInput style={s.input} placeholder="Username" placeholderTextColor="#9fbfb5" maxLength={20} value={form.username} onChangeText={(username) => set({ username })} />
       <Gender value={form.gender} onPick={(gender) => set({ gender })} />
-      <TextInput style={s.input} placeholder="Date of birth (YYYY-MM-DD)" placeholderTextColor="#9fbfb5" keyboardType="number-pad" maxLength={10} value={form.dob}
-        onChangeText={(v) => { const d = v.replace(/\D/g, '').slice(0, 8); set({ dob: [d.slice(0, 4), d.slice(4, 6), d.slice(6)].filter(Boolean).join('-') }); }} />
+      <DateField value={form.dob} onPick={(dob) => set({ dob })} />
       <CountryPicker value={form.country} onPick={(country) => set({ country })} />
       <View style={{ backgroundColor: '#6a1b9a', borderRadius: 20, padding: 14, gap: 8, borderWidth: 2, borderColor: '#ffd23f' }}>
         <Text style={[s.bold, { textAlign: 'center', color: '#ffd23f' }]}>🎁 VIP1 free for 1 week + 30,000 coins</Text>

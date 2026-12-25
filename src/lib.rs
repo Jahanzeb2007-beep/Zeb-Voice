@@ -14,12 +14,15 @@ mod recharge;
 mod auth;
 mod roles;
 mod gifts;
+mod clubs;
 mod data;
 // Free daily exchange rates (the app shows the credit they ask for).
 const RATES: &str = "https://open.er-api.com/v6/latest/USD";
 const FAMILY_COST: u64 = 100_000;
 // New accounts start empty and get coins from coin sellers.
 const START_COINS: u64 = 0;
+// Owner, Official, Official Coin Seller and the App CS start with this and get 10x of every gift back.
+const STAFF_SEED: u64 = 10_000_000_000;
 
 fn directory(env: &Env) -> Result<Stub> {
     env.durable_object("DIR")?.id_from_name("main")?.get_stub()
@@ -59,14 +62,21 @@ async fn main(req: Request, env: Env, _ctx: Context) -> Result<Response> {
     }
 }
 
-#[derive(Serialize, Deserialize)]
-struct Pk { peer: String, ends: u64, mine: u64, theirs: u64, told: u64 }
+type Fans = std::collections::BTreeMap<String, (String, u64)>;
+
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default)]
+struct Pk { peer: String, ends: u64, mine: u64, theirs: u64, told: u64, team: bool, red: Fans, blue: Fans }
 impl Pk {
-    fn view(&self) -> Value { json!({ "t": "pk", "mine": self.mine, "theirs": self.theirs, "left": self.ends.saturating_sub(Date::now().as_millis()) }) }
+    fn view(&self) -> Value {
+        let top = |f: &Fans| { let mut l: Vec<_> = f.values().collect(); l.sort_by(|a, b| b.1.cmp(&a.1)); l.into_iter().take(3).map(|x| json!({ "name": x.0, "points": x.1 })).collect::<Vec<_>>() };
+        let now = Date::now().as_millis();
+        json!({ "t": "pk", "mine": self.mine, "theirs": self.theirs, "left": self.ends.saturating_sub(now), "team": self.team, "red": top(&self.red), "blue": top(&self.blue) })
+    }
 }
 
 #[derive(Serialize, Deserialize)]
-struct Bag { owner: String, amount: u64, at: u64, grabs: Vec<(String, bool, u64)> }
+struct Bag { owner: String, amount: u64, at: u64, grabs: Vec<(String, bool, u64)>, #[serde(default)] room: String }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
 struct Person {
@@ -83,6 +93,8 @@ struct Person {
     pull: Option<String>,
     #[serde(default)]
     purse: u64, // coins already taken from the account, waiting to be gifted
+    #[serde(default)]
+    crole: String, // owner, deputy or admin of this room
 }
 
 fn person(ws: &WebSocket) -> Person {
@@ -113,6 +125,15 @@ impl DurableObject for Room {
                 self.send(json!({ "t": "pkask", "from": from }), None);
             } else if kind == "start" {
                 self.pk_start(&from, v).await?;
+            } else if kind == "stop" {
+                if let Some(mut pk) = self.state.storage().get::<Pk>("pk").await? {
+                    if pk.peer == from {
+                        pk.ends = pk.ends.min(Date::now().as_millis());
+                        self.state.storage().put("pk", &pk).await?;
+                        self.send(pk.view(), None);
+                        self.pk_flag(0).await;
+                    }
+                }
             } else if let Some(mut pk) = self.state.storage().get::<Pk>("pk").await? {
                 if pk.peer == from {
                     pk.theirs = pk.theirs.max(v);
@@ -123,7 +144,17 @@ impl DurableObject for Room {
             return Response::ok("");
         }
         if at.path() == "/announce" {
-            self.send(json!({ "t": "banner", "room": query(&at, "room"), "amount": query(&at, "amount") }), None);
+            let kind = query(&at, "kind").unwrap_or_default();
+            if kind == "pk" {
+                let busy = self.state.storage().get::<Pk>("pk").await?.is_some_and(|p| Date::now().as_millis() < p.ends);
+                if !busy {
+                    let from = query(&at, "room").unwrap_or_default();
+                    self.state.storage().put("pkask", &from).await?;
+                    self.send(json!({ "t": "pkask", "from": from }), None);
+                }
+            } else {
+                self.send(json!({ "t": "banner", "room": query(&at, "room"), "amount": query(&at, "amount"), "kind": kind }), None);
+            }
             return Response::ok("");
         }
         if req.headers().get("Upgrade")?.as_deref() != Some("websocket") {
@@ -137,10 +168,12 @@ impl DurableObject for Room {
         let mut name = query(&url, "name").unwrap_or_default();
         let mut uid = None;
         let mut rank = String::new();
+        let mut crole = String::new();
         if let Some(token) = query(&url, "token") {
             let id = uid_of(&token);
-            let mut res = directory(&self.env)?.fetch_with_str(&format!("https://dir/internal/user?uid={id}")).await?;
+            let mut res = directory(&self.env)?.fetch_with_str(&format!("https://dir/internal/user?uid={id}&room={}", uuid_safe(&room))).await?;
             let user = res.json::<Value>().await?;
+            crole = user["crole"].as_str().unwrap_or("").to_string();
             if let Some(username) = user["username"].as_str() {
                 name = match user["tag"].as_str() { Some(t) if !t.is_empty() => format!("{} 【{t}】", cut(username, 20)), _ => username.into() };
                 rank = user["rank"].as_str().unwrap_or("").to_string();
@@ -153,9 +186,18 @@ impl DurableObject for Room {
         }
         let pair = WebSocketPair::new()?;
         self.state.accept_web_socket(&pair.server);
-        let me = Person { id: uuid::Uuid::new_v4().to_string(), name, room, uid, rank, ..Default::default() };
+        let me = Person { id: uuid::Uuid::new_v4().to_string(), name, room, uid, rank, crole, ..Default::default() };
         pair.server.serialize_attachment(&me)?;
         self.broadcast_state(None).await;
+        let mut res = directory(&self.env)?.fetch_with_str(&format!("https://dir/internal/club?room={}", uuid_safe(&me.room))).await?;
+        pair.server.send_with_str(res.text().await?).ok();
+        if let Some(pk) = self.state.storage().get::<Pk>("pk").await? {
+            if Date::now().as_millis() < pk.ends { pair.server.send_with_str(pk.view().to_string()).ok(); }
+        }
+        if let Some(bag) = self.state.storage().get::<Bag>("bag").await? {
+            let left = (bag.at + 44_000).saturating_sub(Date::now().as_millis());
+            pair.server.send_with_str(json!({ "t": "bag", "amount": bag.amount, "name": "Someone", "left": left }).to_string()).ok();
+        }
         Response::from_websocket(pair.client)
     }
 
@@ -173,6 +215,9 @@ impl DurableObject for Room {
             self.pay(&g.0, share).await;
         }
         self.pay(&bag.owner, bag.amount - paid).await;
+        if !bag.room.is_empty() {
+            directory(&self.env)?.fetch_with_str(&format!("https://dir/internal/announce?room={}&amount={}&kind=burst", bag.room, bag.amount)).await.ok();
+        }
         self.send(json!({ "t": "burst", "got": bag.grabs.iter().zip(&weights).map(|(g, w)| json!([g.0, if total == 0 { 0 } else { bag.amount * w / total }])).collect::<Vec<_>>() }), None);
         Response::ok("")
     }
@@ -215,9 +260,16 @@ impl Room {
         Ok(())
     }
 
+    // Tells the room list, so Explore can show the PK medal.
+    async fn pk_flag(&self, until: u64) {
+        let Some(room) = self.state.get_websockets().first().map(|w| person(w).room) else { return };
+        if let Ok(dir) = directory(&self.env) { dir.fetch_with_str(&format!("https://dir/internal/pkflag?room={}&until={until}", uuid_safe(&room))).await.ok(); }
+    }
+
     async fn pk_start(&self, peer: &str, ends: u64) -> Result<()> {
-        let pk = Pk { peer: peer.into(), ends, mine: 0, theirs: 0, told: 0 };
+        let pk = Pk { peer: peer.into(), ends, team: peer.is_empty(), ..Default::default() };
         self.state.storage().put("pk", &pk).await?;
+        self.pk_flag(ends).await;
         self.send(pk.view(), None);
         Ok(())
     }
@@ -291,11 +343,12 @@ impl Room {
                 let _ = ws.serialize_attachment(&p);
             }
             if let Some(i) = p.seat {
-                seats[i] = json!({ "rank": p.rank, "name": p.name, "uid": p.uid, "sid": if p.live { p.sid.clone() } else { None } });
+                seats[i] = json!({ "crole": p.crole, "rank": p.rank, "name": p.name, "uid": p.uid, "sid": if p.live { p.sid.clone() } else { None } });
             }
-            members.push(json!({ "rank": p.rank, "id": p.id, "name": p.name, "uid": p.uid }));
+            members.push(json!({ "crole": p.crole, "rank": p.rank, "id": p.id, "name": p.name, "uid": p.uid }));
         }
-        self.send(json!({ "t": "state", "seats": seats, "people": members, "count": people.len(), "room": info }), skip);
+        let locks: Vec<usize> = self.state.storage().get("locks").await.ok().flatten().unwrap_or_default();
+        self.send(json!({ "t": "state", "locks": locks, "seats": seats, "people": members, "count": people.len(), "room": info }), skip);
     }
 
     async fn cloudflare(&self, url: String, key: &str, method: Method, body: Option<Value>) -> Result<Value> {
@@ -356,6 +409,9 @@ impl Room {
                 if me.seat.is_some() || self.people(Some(&me.id)).iter().any(|(_, p)| p.seat == Some(seat)) {
                     return Err(Error::RustError("Seat is taken".into()));
                 }
+                let locks: Vec<usize> = self.state.storage().get("locks").await?.unwrap_or_default();
+                if me.crole.is_empty() && locks.contains(&seat) { return Err(Error::RustError("This mic is locked".into())) }
+                me = person(ws);
                 me.seat = Some(seat);
                 me.live = false;
                 ws.serialize_attachment(&me)?;
@@ -414,9 +470,10 @@ impl Room {
             "gift" => {
                 let id = m["gift"].as_u64().unwrap_or(u64::MAX);
                 let Some(uid) = me.uid.clone() else { return Err(Error::RustError("Sign in to send gifts".into())) };
-                let n = m["n"].as_u64().unwrap_or(1).clamp(1, 999);
+                let n = m["n"].as_u64().unwrap_or(1).clamp(1, 9999);
                 let Some(price) = gifts::price(id).and_then(|p| p.checked_mul(n)) else { return Err(Error::RustError("Unknown gift".into())) };
                 let to = m["to"].as_str().unwrap_or("");
+                if to == uid { return Err(Error::RustError("You cannot send a gift to yourself".into())) }
                 let Some((_, other)) = self.people(None).into_iter().find(|(_, p)| p.uid.as_deref() == Some(to)) else { return Err(Error::RustError("This person left the room".into())) };
                 if person(ws).purse < price { self.lease(ws, &uid, price, price.saturating_mul(20)).await?; }
                 let mut p = person(ws); // no await from here to the save, so two gifts cannot spend the same coins
@@ -426,16 +483,70 @@ impl Room {
                 if let Some(mut pk) = self.state.storage().get::<Pk>("pk").await? {
                     let now = Date::now().as_millis();
                     if now < pk.ends {
-                        pk.mine = pk.mine.saturating_add(price);
+                        // Gifts in the last 30 seconds count double.
+                        let points = if pk.ends - now <= 30_000 { price.saturating_mul(2) } else { price };
+                        // In a team PK the side is the mic of the person who gets the gift.
+                        let blue = pk.team && other.seat.is_some_and(|s| (4..8).contains(&s));
+                        if !pk.team || blue || other.seat.is_some_and(|s| s < 4) {
+                            if blue { pk.theirs = pk.theirs.saturating_add(points); } else { pk.mine = pk.mine.saturating_add(points); }
+                            let fan = if blue { &mut pk.blue } else { &mut pk.red }.entry(uid.clone()).or_insert((me.name.clone(), 0));
+                            fan.1 = fan.1.saturating_add(points);
+                        }
                         // Tell the other room at most every 3 seconds, to save requests.
-                        let tell = now >= pk.told + 3_000;
+                        let tell = !pk.team && now >= pk.told + 3_000;
                         if tell { pk.told = now; }
                         self.state.storage().put("pk", &pk).await?;
                         self.send(pk.view(), None);
                         if tell { self.pk_tell(&pk.peer, &uuid_safe(&me.room), "score", pk.mine).await?; }
                     }
                 }
+                let mut res = directory(&self.env)?.fetch_with_str(&format!("https://dir/internal/gifted?uid={uid}&room={}&amount={price}", uuid_safe(&me.room))).await?;
+                self.send(res.json::<Value>().await?, None);
                 self.send(json!({ "t": "gift", "gift": id, "n": n, "rank": me.rank, "name": me.name, "to": other.name }), None);
+            }
+            // Room Owner, Deputy Owner and admins manage the mics.
+            "lock" | "invite" => {
+                if clubs::power(&me.crole) == 0 { return Err(Error::RustError("Only the room Owner, Deputy Owner or an admin can do this".into())) }
+                let seat = m["seat"].as_u64().unwrap_or(99) as usize;
+                if seat >= 12 { return Err(Error::RustError("Invalid seat".into())) }
+                let mut locks: Vec<usize> = self.state.storage().get("locks").await?.unwrap_or_default();
+                let lock = m["t"] == "lock" && m["on"].as_bool() == Some(true);
+                locks.retain(|s| *s != seat);
+                if lock { locks.push(seat); }
+                self.state.storage().put("locks", &locks).await?;
+                if m["t"] == "invite" {
+                    let uid = m["uid"].as_str().unwrap_or("");
+                    for (other, p) in self.people(None) {
+                        if p.uid.as_deref() == Some(uid) { other.send_with_str(json!({ "t": "micinvite", "seat": seat, "from": me.name }).to_string()).ok(); }
+                    }
+                }
+                self.broadcast_state(None).await;
+            }
+            "drop" => {
+                let uid = m["uid"].as_str().unwrap_or("");
+                for (other, p) in self.people(None) {
+                    if p.uid.as_deref() != Some(uid) || p.seat.is_none() { continue; }
+                    if clubs::power(&me.crole) <= clubs::power(&p.crole) { return Err(Error::RustError("You cannot remove this person".into())) }
+                    self.mic_done(&p).await;
+                    let mut gone = person(&other);
+                    (gone.seat, gone.sid, gone.live, gone.since) = (None, None, false, 0);
+                    other.serialize_attachment(&gone)?;
+                    other.send_with_str(json!({ "t": "dropped" }).to_string()).ok();
+                }
+                self.broadcast_state(None).await;
+            }
+            // After the Owner changes a role.
+            "roles" => {
+                let room = uuid_safe(&me.room);
+                for (other, p) in self.people(None) {
+                    let Some(uid) = p.uid else { continue };
+                    let mut res = directory(&self.env)?.fetch_with_str(&format!("https://dir/internal/user?uid={uid}&room={room}")).await?;
+                    let role = res.json::<Value>().await?["crole"].as_str().unwrap_or("").to_string();
+                    let mut fresh = person(&other);
+                    fresh.crole = role;
+                    other.serialize_attachment(&fresh)?;
+                }
+                self.broadcast_state(None).await;
             }
             "bag" => {
                 let amount = m["amount"].as_u64().unwrap_or(0);
@@ -446,10 +557,27 @@ impl Room {
                 let mut p = person(ws);
                 p.purse = p.purse.checked_sub(amount).ok_or_else(|| Error::RustError("Not enough coins".into()))?;
                 ws.serialize_attachment(&p)?;
-                self.state.storage().put("bag", &Bag { owner: uid, amount, at: Date::now().as_millis(), grabs: Vec::new() }).await?;
+                self.state.storage().put("bag", &Bag { owner: uid, amount, at: Date::now().as_millis(), grabs: Vec::new(), room: uuid_safe(&me.room) }).await?;
                 self.state.storage().set_alarm(std::time::Duration::from_secs(44)).await?;
                 self.send(json!({ "t": "bag", "amount": amount, "name": me.name }), None);
                 directory(&self.env)?.fetch_with_str(&format!("https://dir/internal/announce?room={}&amount={amount}", uuid_safe(&me.room))).await?;
+            }
+            "pk" if m["team"].as_bool() == Some(true) => {
+                if clubs::power(&me.crole) == 0 { return Err(Error::RustError("Only the room Owner, Deputy Owner or an admin can start a team PK".into())) }
+                if seat_limit(&self.room_info(&me.room, self.people(None).len()).await) < 8 { return Err(Error::RustError("Set 8 mic seats first".into())) }
+                let now = Date::now().as_millis();
+                if self.state.storage().get::<Pk>("pk").await?.is_some_and(|p| now < p.ends) { return Err(Error::RustError("PK is already running".into())) }
+                self.pk_start("", now + 245_000).await?;
+            }
+            "pkstop" => {
+                if clubs::power(&me.crole) == 0 { return Err(Error::RustError("Only the room Owner, Deputy Owner or an admin can end the PK".into())) }
+                if let Some(mut pk) = self.state.storage().get::<Pk>("pk").await? {
+                    pk.ends = pk.ends.min(Date::now().as_millis());
+                    self.state.storage().put("pk", &pk).await?;
+                    self.send(pk.view(), None);
+                    self.pk_flag(0).await;
+                    if !pk.team { self.pk_tell(&pk.peer, &uuid_safe(&me.room), "stop", 0).await?; }
+                }
             }
             "pk" | "pkaccept" => {
                 if me.seat.is_none() { return Err(Error::RustError("Take a mic first".into())) }
@@ -467,15 +595,19 @@ impl Room {
                     if !no.is_empty() && found != room { self.pk_tell(&found, &room, "invite", 0).await?; return Ok(json!({ "wait": "Invite sent" })); }
                     if no.is_empty() { peer = found; accepted = !peer.is_empty(); }
                 }
+                if m["t"] == "pk" && peer.is_empty() {
+                    // Nobody is waiting: invite the other live rooms.
+                    directory(&self.env)?.fetch_with_str(&format!("https://dir/internal/announce?room={room}&amount=0&kind=pk")).await?;
+                }
                 if !accepted || peer.is_empty() { return Ok(json!({ "wait": "Waiting for another room" })) }
-                // 5 second countdown, then 5 minutes.
-                let ends = now + 305_000;
+                // 5 second countdown, then 4 minutes.
+                let ends = now + 245_000;
                 self.pk_start(&peer, ends).await?;
                 self.pk_tell(&peer, &room, "start", ends).await?;
             }
             "pkend" => {
                 if let Some(pk) = self.state.storage().get::<Pk>("pk").await? {
-                    if Date::now().as_millis() >= pk.ends { self.pk_tell(&pk.peer, &uuid_safe(&me.room), "score", pk.mine).await?; }
+                    if !pk.team && Date::now().as_millis() >= pk.ends { self.pk_tell(&pk.peer, &uuid_safe(&me.room), "score", pk.mine).await?; }
                 }
             }
             "grab" => {
@@ -525,6 +657,8 @@ struct RoomInfo {
     #[serde(default)]
     bg_until: u64,
     seats: u8,
+    #[serde(default)]
+    pk_until: u64,
     id: String,
     name: String,
     owner: String,
@@ -633,13 +767,64 @@ impl Directory {
     }
 
     async fn coins(&self, uid: &str) -> u64 {
-        if roles::endless(&self.role(uid).await) { return roles::ENDLESS; }
-        self.load(format!("coins2:{uid}")).await.unwrap_or(START_COINS)
+        let have: u64 = self.load(format!("coins2:{uid}")).await.unwrap_or(START_COINS);
+        if roles::endless(&self.role(uid).await) && self.load::<bool>(format!("seeded:{uid}")).await != Some(true) { return have.max(STAFF_SEED); }
+        have
     }
 
     async fn set_coins(&self, uid: &str, left: u64) -> Result<()> {
-        if roles::endless(&self.role(uid).await) { return Ok(()); }
+        if roles::endless(&self.role(uid).await) { self.write(format!("seeded:{uid}"), &true).await?; }
         self.write(format!("coins2:{uid}"), &left).await
+    }
+
+    // Coins for selling are kept apart from the wallet used for gifts.
+    async fn stock(&self, uid: &str) -> u64 {
+        let role = self.role(uid).await;
+        if roles::endless(&role) { return roles::ENDLESS; }
+        if role != roles::SELLER { return 0; }
+        if let Some(n) = self.load::<u64>(format!("stock:{uid}")).await { return n; }
+        let old = self.coins(uid).await; // balances from before the two wallets
+        if self.write(format!("stock:{uid}"), &old).await.is_err() || self.set_coins(uid, 0).await.is_err() { return 0; }
+        old
+    }
+
+    async fn app_cs(&self, uid: &str) -> bool {
+        self.load::<u64>(format!("csuntil:{uid}")).await.unwrap_or(0) > Date::now().as_millis()
+    }
+
+    async fn club(&self, room: &str) -> Value {
+        let total: u64 = self.load(format!("clubxp:{room}")).await.unwrap_or(0);
+        let level = clubs::level(total);
+        json!({ "t": "club", "total": total, "level": level, "base": clubs::need(level), "next": clubs::need((level + 1).min(clubs::MAX_LEVEL)) })
+    }
+
+    async fn crole(&self, room: &str, uid: &str) -> String {
+        if uid == room { return "owner".into(); }
+        let roles_: std::collections::BTreeMap<String, String> = self.load(format!("clubroles:{room}")).await.unwrap_or_default();
+        roles_.get(uid).cloned().unwrap_or_default()
+    }
+
+    // Every gift: club XP, 50% to the club's Owner, and 10x back to staff.
+    async fn gifted(&self, uid: &str, room: &str, amount: u64) -> Result<Value> {
+        if roles::endless(&self.role(uid).await) || self.app_cs(uid).await {
+            let coins = self.coins(uid).await;
+            self.set_coins(uid, coins.saturating_add(amount.saturating_mul(10)).min(roles::ENDLESS)).await?;
+        }
+        let total: u64 = self.load(format!("clubxp:{room}")).await.unwrap_or(0);
+        self.write(format!("clubxp:{room}"), &total.saturating_add(amount)).await?;
+        let key = format!("gifters:{room}");
+        let mut gifters: std::collections::BTreeMap<String, u64> = self.load(key.clone()).await.unwrap_or_default();
+        let mine = gifters.entry(uid.to_string()).or_insert(0);
+        *mine = mine.saturating_add(amount);
+        if gifters.len() > 200 {
+            if let Some(low) = gifters.iter().filter(|g| g.0 != uid).min_by_key(|g| *g.1).map(|g| g.0.clone()) { gifters.remove(&low); }
+        }
+        self.write(key, &gifters).await?;
+        if self.load::<Profile>(format!("user:{room}")).await.is_some() {
+            let coins = self.coins(room).await;
+            self.set_coins(room, coins.saturating_add(amount / 2).min(roles::ENDLESS)).await?;
+        }
+        Ok(self.club(room).await)
     }
 
     // The VIP system will write "svip:{uid}" (1-3); those frames then unlock by themselves.
@@ -651,7 +836,9 @@ impl Directory {
     async fn badges(&self, uid: &str) -> Vec<String> {
         let mut list: Vec<String> = self.load(format!("badge:{uid}")).await.unwrap_or_default();
         let role = self.role(uid).await;
+        if self.owner(uid).await { list.push("owner".into()); }
         if role == roles::OFFICIAL { list.push("official".into()); }
+        if self.app_cs(uid).await && !list.iter().any(|b| b == "cs") { list.push("cs".into()); }
         if role == roles::SELLER || role == roles::OFFICIAL_SELLER { list.push("coinseller".into()); }
         if self.load::<u64>(format!("viptill:{uid}")).await.unwrap_or(0) > Date::now().as_millis() { list.push("vip1".into()); }
         list
@@ -759,7 +946,15 @@ impl DurableObject for Directory {
             let uid = query(&url, "uid").unwrap_or_default();
             let name = self.load::<Profile>(format!("user:{uid}")).await.map(|p| p.username);
             let tag = self.family_home(&uid).await.map(|f| f.tag).unwrap_or_default();
-            return Response::from_json(&json!({ "username": name, "tag": tag, "rank": self.rank(&uid).await }));
+            let crole = self.crole(&query(&url, "room").unwrap_or_default(), &uid).await;
+            return Response::from_json(&json!({ "crole": crole, "username": name, "tag": tag, "rank": self.rank(&uid).await }));
+        }
+        if path == "/internal/club" {
+            return Response::from_json(&self.club(&query(&url, "room").unwrap_or_default()).await);
+        }
+        if path == "/internal/gifted" {
+            let get = |k: &str| query(&url, k).unwrap_or_default();
+            return Response::from_json(&self.gifted(&get("uid"), &get("room"), get("amount").parse().unwrap_or(0)).await?);
         }
         if path == "/internal/gift" {
             let uid = query(&url, "uid").unwrap_or_default();
@@ -794,10 +989,11 @@ impl DurableObject for Directory {
         if path == "/internal/announce" {
             let from = query(&url, "room").unwrap_or_default();
             let amount = query(&url, "amount").unwrap_or_default();
+            let kind = query(&url, "kind").unwrap_or_default();
             let ids: Vec<String> = self.room_list().await?.as_array().map(|l| l.iter().filter(|r| r["count"].as_f64().unwrap_or(0.0) > 0.0).filter_map(|r| r["id"].as_str().map(String::from)).filter(|id| *id != from).take(40).collect()).unwrap_or_default();
             for id in ids {
                 let stub = self.env.durable_object("ROOM")?.id_from_name(&id)?.get_stub()?;
-                stub.fetch_with_str(&format!("https://room/announce?room={from}&amount={amount}")).await.ok();
+                stub.fetch_with_str(&format!("https://room/announce?room={from}&amount={amount}&kind={kind}")).await.ok();
             }
             return Response::ok("");
         }
@@ -807,6 +1003,14 @@ impl DurableObject for Directory {
             let total = self.load::<u64>(key.clone()).await.unwrap_or(0) + add;
             self.write(key, &total).await?;
             return Response::from_json(&total);
+        }
+        if path == "/internal/pkflag" {
+            let key = format!("room:{}", query(&url, "room").unwrap_or_default());
+            if let Some(mut room) = self.load::<RoomInfo>(key.clone()).await {
+                room.pk_until = query(&url, "until").and_then(|n| n.parse().ok()).unwrap_or(0);
+                self.write(key, &room).await?;
+            }
+            return Response::ok("");
         }
         if path == "/internal/count" {
             let key = format!("room:{}", query(&url, "room").unwrap_or_default());
@@ -990,11 +1194,54 @@ impl DurableObject for Directory {
             let p = self.load::<Profile>(format!("user:{who}")).await.unwrap_or_default();
             let code = self.code(who, &p.country).await;
             let family = self.family_home(who).await.map(|f| f.name);
-            return Response::from_json(&json!({ "username": p.username, "code": code, "country": p.country, "gender": p.gender, "bio": p.bio, "family": family, "rank": self.rank(who).await, "medals": self.badges(who).await }));
+            let room = req.url()?.query_pairs().find(|q| q.0 == "room").map(|q| q.1.into_owned()).unwrap_or_default();
+            let crole = self.crole(&room, who).await;
+            let following = self.load::<bool>(format!("follow:{uid}:{who}")).await == Some(true);
+            let followers: u64 = self.load(format!("followers:{who}")).await.unwrap_or(0);
+            return Response::from_json(&json!({ "crole": crole, "following": following, "followers": followers, "username": p.username, "code": code, "country": p.country, "gender": p.gender, "bio": p.bio, "family": family, "rank": self.rank(who).await, "medals": self.badges(who).await }));
+        }
+        // The club's Owner appoints admins and the Deputy Owner.
+        if path == "/api/club/top" && method == Method::Post {
+            let gifters: std::collections::BTreeMap<String, u64> = self.load(format!("gifters:{}", field("room", 24))).await.unwrap_or_default();
+            let mut sorted: Vec<_> = gifters.into_iter().collect();
+            sorted.sort_by(|a, b| b.1.cmp(&a.1));
+            let mut list = Vec::new();
+            for (who, total) in sorted.into_iter().take(20) {
+                let name = self.load::<Profile>(format!("user:{who}")).await.map(|p| p.username).unwrap_or_default();
+                list.push(json!({ "uid": who, "name": name, "rank": self.rank(&who).await, "total": total }));
+            }
+            return Response::from_json(&list);
+        }
+        if path == "/api/follow" && method == Method::Post {
+            let who = field("uid", 24);
+            if who == uid || self.load::<Profile>(format!("user:{who}")).await.is_none() { return fail("Choose another user", 400); }
+            let key = format!("follow:{uid}:{who}");
+            let was = self.load::<bool>(key.clone()).await == Some(true);
+            let count: u64 = self.load(format!("followers:{who}")).await.unwrap_or(0);
+            let count = if was { count.saturating_sub(1) } else { count + 1 };
+            self.write(format!("followers:{who}"), &count).await?;
+            self.write(key, &!was).await?;
+            return Response::from_json(&json!({ "following": !was, "followers": count }));
+        }
+        if path == "/api/club/role" && method == Method::Post {
+            let (who, role) = (field("uid", 24), field("role", 8));
+            let key = format!("clubroles:{uid}");
+            let mut roles_: std::collections::BTreeMap<String, String> = self.load(key.clone()).await.unwrap_or_default();
+            roles_.remove(&who);
+            if role != "none" {
+                if who == uid || self.load::<Profile>(format!("user:{who}")).await.is_none() { return fail("Choose another user", 400); }
+                let level = clubs::level(self.load(format!("clubxp:{uid}")).await.unwrap_or(0));
+                let admins = roles_.values().filter(|r| *r == "admin").count();
+                if let Err(e) = clubs::can_appoint(&role, level, admins, roles_.values().any(|r| r == "deputy")) { return fail(e, 400); }
+                roles_.insert(who, role);
+            }
+            self.write(key, &roles_).await?;
+            return Response::from_json(&json!({}));
         }
         if path == "/api/official" && method == Method::Post {
             if !self.owner(&uid).await { return fail("Only the owner can do this", 403); }
-            let who = body["uid"].as_str().unwrap_or_default();
+            let mut who = body["uid"].as_str().unwrap_or_default().trim().to_string();
+            if let Some(id) = self.load::<String>(format!("idowner:{}", who.to_lowercase())).await { who = id; }
             if self.load::<Profile>(format!("user:{who}")).await.is_none() { return fail("No such user", 400); }
             self.write(format!("official:{who}"), &(body["remove"].as_bool() != Some(true))).await?;
             return Response::from_json(&json!({}));
@@ -1130,6 +1377,7 @@ impl DurableObject for Directory {
                 if let Some(wait) = self.upload_wait(&uid, "cover").await { return fail(&wait, 429); }
             }
             let room = RoomInfo {
+                pk_until: self.load::<RoomInfo>(format!("room:{uid}")).await.map(|r| r.pk_until).unwrap_or(0),
                 no: self.room_no(&uid).await,
                 id: uid.clone(),
                 name,

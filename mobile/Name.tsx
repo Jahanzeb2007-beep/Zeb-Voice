@@ -21,8 +21,9 @@ export function Name({ rank, style, children, lines }: { rank?: string; style?: 
   const vip = base === 'vip';
   const svip = base === 'svip';
   // Blue: verified user. Red: has a role. Gold: official. Purple: owner.
-  const tick = base === 'owner' ? '#a020f0' : base === 'official' ? '#e69500' : base === 'verified' || (verified && (vip || svip)) ? '#1d9bf0' : base && !vip && !svip ? '#e0243a' : '';
-  const badge = tick ? <Text> <Tick color={tick} /></Text> : null;
+  const tick = base === 'owner' ? '#a020f0' : base === 'official' ? '#e69500' : base === 'cs' ? '#00b8a9' : base === 'verified' || (verified && (vip || svip)) ? '#1d9bf0' : base && !vip && !svip ? '#e0243a' : '';
+  const title = base === 'owner' ? 'OWNER' : base === 'official' ? 'OFFICIAL' : base === 'cs' ? 'APP CS' : '';
+  const badge = tick ? <Text> <Tick color={tick} />{!!title && <Text style={{ fontSize: 9, fontWeight: '900', color: '#fff', backgroundColor: tick }}> {title} </Text>}</Text> : null;
   const letters = Array.from(children);
   const [t, setT] = useState(0);
   useEffect(() => {

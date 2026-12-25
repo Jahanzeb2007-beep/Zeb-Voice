@@ -60,13 +60,14 @@ impl Directory {
         let Some(user) = self.load::<Profile>(format!("user:{to}")).await else { return Err("No user has this ID") };
         let target = self.role(to).await;
         if !roles::can_send(&role, &target) { return Err("You cannot send coins to this account"); }
-        let left = self.coins(from).await.checked_sub(amount).ok_or("Not enough coins")?;
-        let new = self.coins(to).await.saturating_add(amount).min(roles::ENDLESS);
+        let left = self.stock(from).await.checked_sub(amount).ok_or("Not enough coins")?;
+        let keep = target == roles::SELLER;
+        let new = if keep { self.stock(to).await } else { self.coins(to).await }.saturating_add(amount).min(roles::ENDLESS);
         let sender = self.load::<Profile>(format!("user:{from}")).await.map(|p| p.username).unwrap_or_default();
         let at = Date::now().as_millis();
         let saved: Result<()> = async {
-            self.set_coins(from, left).await?;
-            self.set_coins(to, new).await?;
+            if role == roles::SELLER { self.write(format!("stock:{from}"), &left).await?; }
+            if keep { self.write(format!("stock:{to}"), &new).await?; } else { self.set_coins(to, new).await?; }
             self.add_log(from, json!({ "at": at, "coins": amount, "name": user.username, "sent": true })).await?;
             self.add_log(to, json!({ "at": at, "coins": amount, "name": sender, "sent": false })).await
         }.await;
@@ -85,7 +86,7 @@ impl Directory {
                 }
             }
         }
-        Response::from_json(&json!({ "staff": staff, "role": role, "coins": self.coins(uid).await, "sellers": sellers, "log": self.log(uid).await }))
+        Response::from_json(&json!({ "staff": staff, "role": role, "owner": self.owner(uid).await, "wallet": self.coins(uid).await, "coins": self.stock(uid).await, "sellers": sellers, "log": self.log(uid).await }))
     }
 
     pub(crate) async fn data(&self, uid: &str, path: &str, body: &Value) -> Result<Response> {
@@ -98,7 +99,17 @@ impl Directory {
         // The Data Center accepts a public ID (PAK001) as well.
         if let Some(owner) = self.load::<String>(format!("idowner:{target}")).await { target = owner; }
         let amount = body["coins"].as_u64().unwrap_or(0);
-        if path == "/api/data/send" {
+        if path == "/api/data/appcs" {
+            if !self.owner(uid).await { return fail("Only the Owner can do this", 403); }
+            if self.load::<Profile>(format!("user:{target}")).await.is_none() { return fail("No user has this ID", 400); }
+            if body["remove"].as_bool() == Some(true) {
+                self.state.storage().delete(&format!("csuntil:{target}")).await?;
+            } else {
+                self.write(format!("csuntil:{target}"), &(Date::now().as_millis() + 30 * store::DAY)).await?;
+                let coins = self.coins(&target).await;
+                self.set_coins(&target, coins.max(STAFF_SEED)).await?;
+            }
+        } else if path == "/api/data/send" {
             if let Err(e) = self.send(uid, &target, amount).await { return fail(e, 400); }
         } else if path == "/api/data/staff" {
             if role != roles::OFFICIAL { return fail("Only the Official can do this", 403); }

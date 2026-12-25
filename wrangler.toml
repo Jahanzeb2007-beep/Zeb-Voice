@@ -22,3 +22,7 @@ class_name = "Directory"
 [[migrations]]
 tag = "v2"
 new_sqlite_classes = ["Directory"]
+
+# App updates (JavaScript bundle), built by deploy.yml
+[assets]
+directory = "site"

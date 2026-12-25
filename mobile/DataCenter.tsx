@@ -4,7 +4,7 @@ import { Pressable } from './Motion';
 import { C } from './theme';
 
 type Seller = { uid: string; name: string; whatsapp: string; cnic: string; role: string };
-type Data = { role: string; coins: number; sellers: Seller[]; staff?: { uid: string; name: string; whatsapp: string; cnic: string; role: string }[]; log: { at: number; coins: number; name: string; sent: boolean }[] };
+type Data = { owner?: boolean; wallet: number; role: string; coins: number; sellers: Seller[]; staff?: { uid: string; name: string; whatsapp: string; cnic: string; role: string }[]; log: { at: number; coins: number; name: string; sent: boolean }[] };
 
 const TITLES: Record<string, string> = { official: 'Official', official_seller: 'Official Coin Seller', seller: 'Coin Seller', agency: 'Agency', manager: 'Manager', bdadmin: 'BD Admin', host: 'Host', cs: 'CS' };
 const JOBS = ['agency', 'manager', 'bdadmin', 'host', 'cs'];
@@ -28,7 +28,7 @@ export function DataCenter({ request }: { request: (path: string, method?: strin
 
   const post = (path: string, body: object, done: () => void) => {
     setBusy(true);
-    request(path, 'POST', body).then((d) => { setData(d); done(); Alert.alert('Done', 'Ho gaya ✅'); }).catch((e) => Alert.alert('Problem', e.message)).finally(() => setBusy(false));
+    request(path, 'POST', body).then((d) => { if (d.role !== undefined) setData(d); done(); Alert.alert('Done', 'Ho gaya ✅'); }).catch((e) => Alert.alert('Problem', e.message)).finally(() => setBusy(false));
   };
   const confirm = (message: string, yes: () => void) => Alert.alert('Confirm', message, [{ text: 'Nahi' }, { text: 'Haan', onPress: yes }]);
 
@@ -37,9 +37,20 @@ export function DataCenter({ request }: { request: (path: string, method?: strin
   return (
     <ScrollView keyboardShouldPersistTaps="handled">
       <View style={s.card}>
-        <Text style={s.gold}>{TITLES[data.role]}</Text>
-        <Text style={s.big}>🪙 {data.role === 'seller' ? num(data.coins) : 'Unlimited'}</Text>
+        <Text style={[s.gold, { fontSize: 20 }]}>{data.owner ? '🦅 Owner' : TITLES[data.role]}</Text>
+        <Text style={s.big}>💼 Sale stock: {data.role === 'seller' ? num(data.coins) : 'Unlimited'}</Text>
+        <Text style={s.big}>🎁 Gift wallet: {num(data.wallet)}</Text>
       </View>
+
+      {data.owner && (
+        <View style={s.card}>
+          <Text style={s.gold}>Owner controls</Text>
+          <Field placeholder="User ID" value={who} onChangeText={setWho} />
+          {([['Make Official', '/api/official', false], ['Remove Official', '/api/official', true], ['Make App CS (1 month)', '/api/data/appcs', false], ['Remove App CS', '/api/data/appcs', true]] as const).map(([title, path, remove]) => (
+            <Pressable key={title} disabled={busy} style={s.button} onPress={() => confirm(`${title}?\nID: ${who.trim()}`, () => post(path, { uid: who.trim(), remove }, () => { setWho(''); request('/api/data', 'POST', {}).then(setData).catch(() => {}); }))}><Text style={s.text}>{title}</Text></Pressable>
+          ))}
+        </View>
+      )}
 
       <View style={s.card}>
         <Text style={s.gold}>Coins bhejein</Text>
@@ -110,9 +121,9 @@ export function DataCenter({ request }: { request: (path: string, method?: strin
 const s = StyleSheet.create({
   text: { color: '#fff', fontWeight: '700', textAlign: 'center' }, dim: { color: C.dim, marginTop: 4 }, gold: { color: C.gold, fontWeight: '800', marginTop: 4 },
   big: { color: '#fff', fontSize: 24, fontWeight: '800' },
-  card: { backgroundColor: C.card, borderRadius: 18, padding: 14, marginBottom: 10 },
+  card: { borderWidth: 1, borderColor: C.gold, borderBottomWidth: 6, elevation: 10, backgroundColor: C.card, borderRadius: 22, padding: 14, marginBottom: 10 },
   input: { backgroundColor: '#140b26', color: '#fff', borderRadius: 14, paddingHorizontal: 14, paddingVertical: 10, marginTop: 8 },
-  button: { backgroundColor: C.green, borderRadius: 20, padding: 12, marginTop: 10 },
+  button: { borderBottomWidth: 4, borderColor: 'rgba(0,0,0,0.35)', elevation: 6, backgroundColor: C.green, borderRadius: 20, padding: 12, marginTop: 10 },
   row: { flexDirection: 'row', gap: 8, marginTop: 8 },
   chip: { flex: 1, borderWidth: 1, borderColor: C.gold, borderRadius: 16, padding: 10 }, on: { backgroundColor: C.green },
 });
