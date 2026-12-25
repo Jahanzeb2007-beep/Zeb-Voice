@@ -8,21 +8,17 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
       - uses: actions/setup-node@v6
         with: { node-version: 22 }
       - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: 17 }
       - name: Create React Native project
+        env:
+          VC: ${{ github.run_number }}
         run: |
-          npx -y create-expo-app@latest app --template blank-typescript@sdk-58 --no-install
-          cp -r mobile/. app/
+          bash tools/app.sh
           cd app
-          npm install
-          npm install @react-native-google-signin/google-signin
-          sed -i 's/BUILD = 0/BUILD = ${{ github.run_number }}/' build.ts
-          npx expo install expo-application expo-file-system expo-secure-store expo-image-picker expo-image-manipulator expo-image expo-audio react-native-webrtc@155.0.2
-          node -e "const f=require('fs'),j=require('./app.json');Object.assign(j.expo,{name:'Zeb Voice',slug:'zeb-voice'});Object.assign(j.expo.android,{package:'com.zeb.voice',versionCode:${{ github.run_number }},permissions:['RECORD_AUDIO','CAMERA','MODIFY_AUDIO_SETTINGS','ACCESS_NETWORK_STATE','CHANGE_NETWORK_STATE','ACCESS_WIFI_STATE']});f.writeFileSync('app.json',JSON.stringify(j))"
-          npx tsc --noEmit
           npx expo prebuild --platform android --no-install
       - name: Build signed APK
         env:
