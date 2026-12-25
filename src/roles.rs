@@ -4,7 +4,7 @@ pub const OFFICIAL: &str = "official";
 pub const OFFICIAL_SELLER: &str = "official_seller";
 pub const SELLER: &str = "seller";
 /// What an account with endless coins is shown.
-pub const ENDLESS: u64 = 999_999_999_999;
+pub const ENDLESS: u64 = 999_999_999_999_999;
 
 pub fn endless(role: &str) -> bool { role == OFFICIAL || role == OFFICIAL_SELLER }
 

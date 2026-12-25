@@ -18,4 +18,5 @@ GIFTS.push(
   { id: 501, tab: 4, icon: '🏎️', name: 'Royal Car', price: 500000000, image: require('./assets/gifts/car.jpg') },
   { id: 502, tab: 4, icon: '🏰', name: 'Royal Castle', price: 2000000000, image: require('./assets/gifts/castle.jpg') },
 );
-export const coins = (n: number) => (n >= 1e9 ? `${n / 1e9}B` : n >= 1e6 ? `${n / 1e6}M` : n >= 1e3 ? `${n / 1e3}K` : `${n}`);
+const short = (n: number) => Math.floor(n * 100) / 100;
+export const coins = (n: number) => (n >= 1e12 ? `${short(n / 1e12)}T` : n >= 1e9 ? `${short(n / 1e9)}B` : n >= 1e6 ? `${n / 1e6}M` : n >= 1e3 ? `${n / 1e3}K` : `${n}`);

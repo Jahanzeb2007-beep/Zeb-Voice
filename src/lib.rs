@@ -568,7 +568,7 @@ impl Room {
                 if seat_limit(&self.room_info(&me.room, self.people(None).len()).await) < 8 { return Err(Error::RustError("Set 8 mic seats first".into())) }
                 let now = Date::now().as_millis();
                 if self.state.storage().get::<Pk>("pk").await?.is_some_and(|p| now < p.ends) { return Err(Error::RustError("PK is already running".into())) }
-                self.pk_start("", now + 245_000).await?;
+                self.pk_start("", now + 305_000).await?;
             }
             "pkstop" => {
                 if clubs::power(&me.crole) == 0 { return Err(Error::RustError("Only the room Owner, Deputy Owner or an admin can end the PK".into())) }
@@ -602,7 +602,7 @@ impl Room {
                 }
                 if !accepted || peer.is_empty() { return Ok(json!({ "wait": "Waiting for another room" })) }
                 // 5 second countdown, then 4 minutes.
-                let ends = now + 245_000;
+                let ends = now + 305_000;
                 self.pk_start(&peer, ends).await?;
                 self.pk_tell(&peer, &room, "start", ends).await?;
             }
@@ -618,6 +618,12 @@ impl Room {
                     bag.grabs.push((uid, me.seat.is_some(), Date::now().as_millis().saturating_sub(bag.at)));
                     self.state.storage().put("bag", &bag).await?;
                 }
+            }
+            "balance" => {
+                let Some(uid) = me.uid.clone() else { return Ok(json!({ "coins": 0 })) };
+                let mut res = directory(&self.env)?.fetch_with_str(&format!("https://dir/internal/wallet?uid={uid}")).await?;
+                let coins = res.json::<Value>().await?["coins"].as_u64().unwrap_or(0);
+                return Ok(json!({ "coins": coins.saturating_add(person(ws).purse) }));
             }
             "state" => self.broadcast_state(None).await,
             _ => {}
@@ -970,6 +976,9 @@ impl DurableObject for Directory {
         if path == "/internal/gifted" {
             let get = |k: &str| query(&url, k).unwrap_or_default();
             return Response::from_json(&self.gifted(&get("uid"), &get("room"), get("amount").parse().unwrap_or(0)).await?);
+        }
+        if path == "/internal/wallet" {
+            return Response::from_json(&json!({ "coins": self.coins(&query(&url, "uid").unwrap_or_default()).await }));
         }
         if path == "/internal/gift" {
             let uid = query(&url, "uid").unwrap_or_default();

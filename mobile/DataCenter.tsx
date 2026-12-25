@@ -10,6 +10,8 @@ const TITLES: Record<string, string> = { official: 'Official', official_seller: 
 const JOBS = ['agency', 'manager', 'bdadmin', 'host', 'cs'];
 const num = (n: number) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 const digits = (v: string) => v.replace(/\D/g, '');
+// Any number can be typed; the account holds at most this much.
+const cap = (v: string) => Math.min(Number(v), 999_999_999_999_999);
 
 function Field(p: React.ComponentProps<typeof TextInput>) {
   return <TextInput style={s.input} placeholderTextColor={C.dim} autoCapitalize="none" {...p} />;
@@ -56,8 +58,8 @@ export function DataCenter({ request }: { request: (path: string, method?: strin
         <Text style={s.gold}>Coins bhejein</Text>
         <Field placeholder="User ID (UID)" value={to} onChangeText={setTo} />
         <Field placeholder="Kitne coins" keyboardType="number-pad" value={amount} onChangeText={(v) => setAmount(digits(v))} />
-        {!!amount && <Text style={s.dim}>{num(Number(amount))} coins</Text>}
-        <Pressable disabled={busy} style={s.button} onPress={() => confirm(`${num(Number(amount))} coins\nID: ${to.trim()}\nbhej dein?`, () => post('/api/data/send', { uid: to.trim(), coins: Number(amount) }, () => setAmount('')))}>
+        {!!amount && <Text style={s.dim}>{num(cap(amount))} coins</Text>}
+        <Pressable disabled={busy} style={s.button} onPress={() => confirm(`${num(cap(amount))} coins\nID: ${to.trim()}\nbhej dein?`, () => post('/api/data/send', { uid: to.trim(), coins: cap(amount) }, () => setAmount('')))}>
           <Text style={s.text}>Send</Text>
         </Pressable>
       </View>

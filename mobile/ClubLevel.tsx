@@ -38,12 +38,15 @@ export function ClubTrophy({ club, load, face }: { club: Club; load: () => Promi
   const chip = { borderRadius: 18, backgroundColor: 'rgba(30,14,54,0.95)', borderWidth: 1, borderColor: '#ffd36b', borderBottomWidth: 4, elevation: 8 };
   return (
     <>
-      <Pressable onPress={show} style={[chip, { alignSelf: 'flex-start', marginTop: 6, padding: 6, paddingRight: 12 }]}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 6 }}>
+      <Pressable onPress={show} style={[chip, { padding: 6, paddingHorizontal: 12 }]}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <Text style={{ fontSize: 28 }}>🏆</Text><Text style={{ color: '#ffd36b', fontWeight: '900', fontSize: 17 }}>{coins(club.total)}</Text><LevelBadge level={club.level} size={38} />
+          <Text style={{ fontSize: 28 }}>🏆</Text><Text style={{ color: '#ffd36b', fontWeight: '900', fontSize: 17 }}>{coins(club.total)}</Text>
         </View>
         {bar}
       </Pressable>
+      <LevelBadge level={club.level} size={44} />
+      </View>
       <Modal visible={open} transparent animationType="slide" onRequestClose={() => setOpen(false)}>
         <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(5,0,15,0.7)' }}>
           <View style={{ maxHeight: '85%', padding: 14, gap: 10, borderTopLeftRadius: 30, borderTopRightRadius: 30, backgroundColor: '#1d1033', experimental_backgroundImage: 'linear-gradient(180deg, #4a1d7a 0%, #1d1033 60%)', borderTopWidth: 3, borderColor: '#ffd36b' }}>

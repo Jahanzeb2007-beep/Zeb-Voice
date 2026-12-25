@@ -70,7 +70,7 @@ function Burst({ gift, done }: { gift: Gift; done: () => void }) {
   );
 }
 
-export function GiftPanel({ first, people, send }: { first?: string; people: { uid: string | null; name: string }[]; send: (gift: number, to: string, n: number) => void }) {
+export function GiftPanel({ first, people, send, balance }: { balance: number | null; first?: string; people: { uid: string | null; name: string }[]; send: (gift: number, to: string, n: number) => void }) {
   const [tab, setTab] = useState(0);
   const [to, setTo] = useState(first || '');
   const [n, setN] = useState(1);
@@ -82,8 +82,8 @@ export function GiftPanel({ first, people, send }: { first?: string; people: { u
   const chip = (key: string, label: string, on: boolean, press: () => void) => <Pressable key={key} onPress={press} style={[s.chip, on && s.on]}><Text style={s.text}>{label}</Text></Pressable>;
   return (
     <View style={s.panel}>
-      <ScrollView horizontal>{list.map((p) => chip(p.uid!, p.name, p.uid === target, () => setTo(p.uid!)))}</ScrollView>
-      <ScrollView horizontal>{TABS.map((n, i) => chip(n, n, i === tab, () => setTab(i)))}</ScrollView>
+      <ScrollView horizontal style={s.strip}>{!list.length && <Text style={[s.text, { padding: 8 }]}>No one else is in the room yet</Text>}{list.map((p) => chip(p.uid!, p.name, p.uid === target, () => setTo(p.uid!)))}</ScrollView>
+      <ScrollView horizontal style={s.strip}>{TABS.map((n, i) => chip(n, n, i === tab, () => setTab(i)))}</ScrollView>
       <View style={{ flexDirection: 'row' }}>{[1, 5, 7, 99, 999].map((x) => chip(`${x}`, `${x}x`, !own && x === n, () => { setN(x); setOwn(''); }))}
         <TextInput style={s.own} placeholder="Qty" placeholderTextColor="#c3b3dc" keyboardType="number-pad" maxLength={4} value={own} onChangeText={(v) => setOwn(v.replace(/\D/g, ''))} /></View>
       <FlatList key={tab} data={GIFTS.filter((g) => g.tab === tab)} numColumns={4} keyExtractor={(g) => `${g.id}`} renderItem={({ item }) => (
@@ -93,7 +93,10 @@ export function GiftPanel({ first, people, send }: { first?: string; people: { u
           <Text style={s.price}>🪙 {coins(item.price)}</Text>
         </Pressable>
       )} />
-      <Pressable style={[s.send, gift === null && { opacity: 0.4 }]} onPress={() => gift !== null && target && send(gift, target, count)}><Text style={[s.text, { fontSize: 16, fontWeight: '900' }]}>Send {count}x 🎁</Text></Pressable>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+      <Text style={[s.price, { fontSize: 14, fontWeight: '900' }]}>🪙 {balance === null ? '…' : coins(balance)}</Text>
+      <Pressable style={[s.send, { flex: 1 }, gift === null && { opacity: 0.4 }]} onPress={() => gift !== null && target && send(gift, target, count)}><Text style={[s.text, { fontSize: 16, fontWeight: '900' }]}>Send {count}x 🎁</Text></Pressable>
+      </View>
     </View>
   );
 }
@@ -102,7 +105,8 @@ const s = StyleSheet.create({
   middle: { alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
   own: { flex: 1, color: '#fff', borderWidth: 1, borderColor: '#7e57c2', borderRadius: 12, paddingVertical: 2, paddingHorizontal: 8 },
   send: { alignItems: 'center', backgroundColor: '#b3246b', borderRadius: 18, padding: 10, borderBottomWidth: 4, borderColor: '#5c0f36', elevation: 8 },
-  panel: { height: 380, backgroundColor: '#1d1033', borderRadius: 20, padding: 8, gap: 6 },
+  strip: { flexGrow: 0, flexShrink: 0, minHeight: 34 },
+  panel: { height: 420, backgroundColor: '#1d1033', borderRadius: 20, padding: 8, gap: 6 },
   chip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 16, backgroundColor: '#32204f', marginRight: 6 },
   on: { backgroundColor: '#8e44ad' },
   cell: { width: '25%', alignItems: 'center', padding: 6, borderRadius: 12 },

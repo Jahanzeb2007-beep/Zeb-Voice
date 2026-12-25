@@ -26,11 +26,12 @@ export function PkBoard({ pk, mod, end, stop }: { pk: Pk; mod: boolean; end: () 
   if (now > pk.until + 15000) return null; // the result stays for 15 seconds
   const us = pk.team ? 'Red team' : 'Our room';
   const them = pk.team ? 'Blue team' : 'Other room';
-  const clock = left > 240 ? `Starts in ${left - 240}` : `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+  const clock = left > 300 ? `Starts in ${left - 300}` : `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
   const best = pk.mine >= pk.theirs ? pk.red?.[0] : pk.blue?.[0];
   return (
     <View style={{ marginTop: 6, padding: 8, gap: 4, borderRadius: 18, backgroundColor: 'rgba(20,8,40,0.95)', borderWidth: 1, borderColor: '#ffd36b', borderBottomWidth: 5, elevation: 12 }}>
       <Text style={[white, { fontSize: 18, color: left && left <= 30 ? '#ffd23f' : '#fff' }]}>⚔️ {left ? clock : pk.mine === pk.theirs ? 'Draw 🤝' : `${pk.mine > pk.theirs ? us : them} wins 🏆`}</Text>
+      {!left && <Result us={us} them={them} mine={pk.mine} theirs={pk.theirs} />}
       {left > 0 && left <= 30 && <Text style={[white, { color: '#ffd23f' }]}>🔥 Double points!</Text>}
       {!left && !!best && total > 0 && <Text style={white}>🏅 MVP: {best.name} ({coins(best.points)})</Text>}
       <View style={{ flexDirection: 'row', height: 26, borderRadius: 13, overflow: 'hidden', backgroundColor: BLUE }}>
@@ -50,9 +51,26 @@ export function PkBoard({ pk, mod, end, stop }: { pk: Pk; mod: boolean; end: () 
   );
 }
 
-export function Arena({ pk, ask, note, start, accept, team }: { pk: Pk | null; ask: string; note: string; start: (no: string) => void; accept: () => void; team?: () => void }) {
+function Result({ us, them, mine, theirs }: { us: string; them: string; mine: number; theirs: number }) {
+  const t = useRef(new Animated.Value(0)).current;
+  useEffect(() => { Animated.spring(t, { toValue: 1, friction: 3, useNativeDriver: true }).start(); }, []);
+  return (
+    <View style={{ flexDirection: 'row', gap: 8 }}>
+      {[[us, mine - theirs, RED], [them, theirs - mine, BLUE]].map(([name, diff, color]) => (
+        <Animated.View key={name as string} style={{ flex: 1, padding: 10, borderRadius: 14, backgroundColor: color as string, opacity: (diff as number) < 0 ? 0.65 : 1,
+          transform: [{ scale: t }, { translateY: t.interpolate({ inputRange: [0, 1], outputRange: [(diff as number) < 0 ? -40 : 40, 0] }) }] }}>
+          <Text style={[white, { fontSize: 24 }]}>{diff === 0 ? '🤝 DRAW' : (diff as number) > 0 ? '🏆 WIN' : '💔 LOSS'}</Text>
+          <Text style={white}>{name}</Text>
+        </Animated.View>
+      ))}
+    </View>
+  );
+}
+
+export function Arena({ pk, ask, note, start, accept, team }: { pk: Pk | null; ask: string; note: string; start: (no: string) => void; accept: () => void; team: () => void }) {
   const [open, setOpen] = useState(false);
   const [no, setNo] = useState('');
+  const [out, setOut] = useState(false);
   const [tries, setTries] = useState(0);
   const [none, setNone] = useState(false);
   useEffect(() => {
@@ -65,10 +83,13 @@ export function Arena({ pk, ask, note, start, accept, team }: { pk: Pk | null; a
     <View style={{ gap: 4 }}>
       {ask !== '' && <Pressable style={[chip, { backgroundColor: '#c0392b' }]} onPress={accept}><Text style={white}>⚔️ You are invited to PK. Tap to accept</Text></Pressable>}
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, alignItems: 'center', justifyContent: 'center' }}>
-        <Pressable style={chip} onPress={() => setOpen(!open)}><Text style={white}>⚔️ PK</Text></Pressable>
+        <Pressable style={chip} onPress={() => { setOpen(!open); setOut(false); }}><Text style={white}>⚔️ PK</Text></Pressable>
         {open && <>
-          {team && <Pressable style={[chip, { backgroundColor: RED }]} onPress={team}><Text style={white}>👥 Team PK</Text></Pressable>}
-          <Pressable style={chip} onPress={() => { setTries(tries + 1); start(''); }}><Text style={white}>🌍 Random</Text></Pressable>
+          <Pressable style={[chip, { backgroundColor: RED }]} onPress={team}><Text style={white}>🏠 In room</Text></Pressable>
+          <Pressable style={[chip, { backgroundColor: BLUE }]} onPress={() => setOut(!out)}><Text style={white}>🌍 Out of room</Text></Pressable>
+        </>}
+        {open && out && <>
+          <Pressable style={chip} onPress={() => { setTries(tries + 1); start(''); }}><Text style={white}>🎲 Random</Text></Pressable>
           <TextInput style={[chip, { color: '#fff', minWidth: 100 }]} placeholder="Room number" placeholderTextColor="#c3b3dc" keyboardType="number-pad" value={no} onChangeText={setNo} />
           <Pressable style={chip} onPress={() => no && start(no)}><Text style={white}>Invite</Text></Pressable>
         </>}

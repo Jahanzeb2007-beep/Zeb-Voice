@@ -55,11 +55,14 @@ impl Directory {
     async fn send(&self, from: &str, to: &str, amount: u64) -> std::result::Result<(), &'static str> {
         let role = self.role(from).await;
         if role.is_empty() { return Err("Not allowed"); }
-        if amount == 0 || amount > roles::ENDLESS { return Err("Enter the number of coins"); }
-        if from == to { return Err("You cannot send to yourself"); }
+        if amount == 0 { return Err("Enter the number of coins"); }
+        // Only unlimited senders may add coins to their own account.
+        let own = from == to;
+        if own && !roles::endless(&role) { return Err("You cannot send to yourself"); }
+        let amount = amount.min(roles::ENDLESS);
         let Some(user) = self.load::<Profile>(format!("user:{to}")).await else { return Err("No user has this ID") };
         let target = self.role(to).await;
-        if !roles::can_send(&role, &target) { return Err("You cannot send coins to this account"); }
+        if !own && !roles::can_send(&role, &target) { return Err("You cannot send coins to this account"); }
         let left = self.stock(from).await.checked_sub(amount).ok_or("Not enough coins")?;
         let keep = target == roles::SELLER;
         let new = if keep { self.stock(to).await } else { self.coins(to).await }.saturating_add(amount).min(roles::ENDLESS);

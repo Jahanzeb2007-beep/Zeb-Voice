@@ -66,7 +66,7 @@ type BagInfo = { name: string; amount: number; until: number } | null;
 type Banner = { room: string; amount: string; kind?: string } | null;
 
 // A banner that keeps sliding across the screen.
-function Marquee({ text, onPress }: { text: string; onPress?: () => void }) {
+export function Marquee({ text, onPress }: { text: string; onPress?: () => void }) {
   const x = useRef(new Animated.Value(0)).current;
   const w = Dimensions.get('window').width;
   useEffect(() => {

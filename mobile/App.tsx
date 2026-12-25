@@ -12,14 +12,15 @@ import { InviteCard } from './Invite';
 import { CountryPicker, Gender, ProfileSetup, Splash, Welcome } from './Auth';
 import { Name } from './Name';
 import { GiftFx, GiftPanel } from './GiftFx';
-import { Gift, GIFTS } from './gifts';
-import { BagButton, BagTop, ProfileCard, ROOM_ROLES } from './Social';
+import { Gift, GIFTS , coins } from './gifts';
+import { Marquee, BagButton, BagTop, ProfileCard, ROOM_ROLES } from './Social';
 import { Arena, Pk, PkBoard } from './Arena';
 import { Explore } from './Explore';
 import * as Application from 'expo-application';
 import * as ImagePicker from 'expo-image-picker';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { mediaDevices, MediaStream, RTCPeerConnection } from 'react-native-webrtc';
+import InCallManager from 'react-native-incall-manager';
 import { Page, soon } from './screens';
 import { C } from './theme';
 import { ThemeBg, ThemeStore } from './Themes';
@@ -320,6 +321,8 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
   const [inviting, setInviting] = useState(false);
   const [called, setCalled] = useState<{ seat: number; from: string } | null>(null);
   const [giftTo, setGiftTo] = useState('');
+  const [balance, setBalance] = useState<number | null>(null);
+  const [big, setBig] = useState<{ key: number; text: string } | null>(null);
   const [about, setAbout] = useState(false);
   const POWER: Record<string, number> = { owner: 3, deputy: 2, admin: 1 };
   const myRole = people.find((p) => p.uid === read<Profile>('me', {}).uid)?.crole || '';
@@ -346,6 +349,8 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
     const key = ++live.current.key;
     setLines((old) => [...old.slice(-49), { key, name, uid, text: line, rank }]);
   };
+  // Loudspeaker instead of the quiet earpiece; a headset is still used when plugged in.
+  useEffect(() => { InCallManager.start({ media: 'video' }); return () => { InCallManager.stop(); }; }, []);
   const mutedRef = useRef(false);
   mutedRef.current = muted;
   useEffect(() => {
@@ -397,6 +402,11 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
         if (!gift) return;
         add(m.name, null, `sent ${gift.name} x${m.n} to ${m.to}`, m.rank);
         const key = live.current.key;
+        const value = gift.price * m.n;
+        if (value >= 100000) {
+          setBig({ key, text: `🎁 ${m.name} sent ${gift.name} x${m.n} to ${m.to} · ${coins(value)} coins` });
+          setTimeout(() => setBig((old) => (old?.key === key ? null : old)), 10000);
+        }
         return setQueue((q) => [...q.slice(-4), { key, gift }]);
       }
       if (m.t !== 'state') return;
@@ -444,6 +454,8 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
     setEdit(null); await call('state');
   };
 
+  const loadBalance = () => call('balance').then((r) => setBalance(r.coins)).catch(() => {});
+  useEffect(() => { if (gifts) loadBalance(); }, [gifts]);
   const teams = !!pk?.team && pk.until > Date.now();
   return (
     <RoomFrame image={BACKGROUNDS[info.background || 0] ?? null} theme={(info.background || 0) > 3 && (!info.bg_until || info.bg_until > Date.now()) ? info.background! : 0}>
@@ -456,11 +468,13 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
             {info.id.length === 3 ? <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}><RoomNumber id={info.id} size={18} /><Text style={s.dim}>👥 {people.length}</Text></View> : <Text style={s.dim}>ID {info.no || '…'}  👥 {people.length}</Text>}
           </View>
           {owner && <Button title="⚙️" onPress={() => setEdit({ ...info })} />}
-          <Button title="⏻" onPress={() => setPower(true)} />
+          <Button title="🚪" onPress={() => setPower(true)} />
         </View>
         {club && <ClubTrophy club={club} load={() => api('/api/club/top', token, 'POST', { room: room.id }).then((list: Gifter[]) => { if (list.length) framesFor(list.map((g) => g.uid), (ids) => api(`/api/worn?u=${ids}`, token)).then((w) => setWorn((old) => ({ ...old, ...w }))).catch(() => {}); return list; })} face={(g, size) => <Avatar source={picture('avatar', g.uid)} size={size} frame={worn[g.uid] || ''} />} />}
         {called && <Pressable style={s.button} onPress={() => { const c = called; setCalled(null); take(c.seat).catch(fail); }}><Text style={s.bold}>🎙 {called.from} invited you to mic {called.seat + 1}. Accept</Text></Pressable>}
         {pk && <PkBoard pk={pk} mod={mod} end={() => call('pkend').catch(() => {})} stop={() => call('pkstop').catch(fail)} />}
+        {big && <Marquee key={big.key} text={big.text} />}
+        {ask !== '' && !playing && <Pressable style={s.button} onPress={() => call('pkaccept').then(() => setAsk('')).catch(fail)}><Text style={s.bold}>⚔️ PK invite. Tap to accept</Text></Pressable>}
         <BagTop bag={bag} banner={banner} go={onGo} grab={() => call('grab').catch(fail)} />
         {update.ready && <Pressable style={s.button} onPress={update.apply}><Text style={s.bold}>🚀 Update now</Text></Pressable>}
         <View style={[s.wrap, { marginTop: 24 }]}>
@@ -490,7 +504,8 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
           gift={who !== myUid && people.some((p) => p.uid === who) ? () => { setGiftTo(who); setGifts(true); setWho(''); } : undefined}
           drop={seats.some((x) => x?.uid === who) && (POWER[myRole] || 0) > (POWER[people.find((p) => p.uid === who)?.crole || ''] || 0) ? () => { call('drop', { uid: who }).catch(fail); setWho(''); } : undefined}
           setRole={owner && who !== room.id ? (role) => api('/api/club/role', token, 'POST', { uid: who, role }).then(() => call('roles')) : undefined} makeOfficial={(remove) => api('/api/official', token, 'POST', { uid: who, remove })} />}
-        {gifts && <GiftPanel key={giftTo} first={giftTo} people={people.filter((p) => p.uid !== myUid)} send={(gift, to, n) => call('gift', { gift, to, n }).catch(fail)} />}
+        {gifts && <Pressable style={[StyleSheet.absoluteFill, { zIndex: 20, elevation: 20 }]} onPress={() => setGifts(false)} />}
+        {gifts && <View style={{ zIndex: 21, elevation: 21 }}><GiftPanel balance={balance} key={giftTo} first={giftTo} people={people.filter((p) => p.uid !== myUid)} send={(gift, to, n) => call('gift', { gift, to, n }).then(loadBalance).catch(fail)} /></View>}
         <View style={s.bar}>
           <View style={{ flex: 1 }}><Field placeholder="Say something" value={text} onChangeText={setText} onSubmitEditing={say} /></View>
           {['😊', muted ? '🔇' : '🎙', '🎮', '🎁'].map((icon, i) => (
@@ -498,12 +513,11 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
           ))}
         </View>
         <Modal visible={playing} animationType="slide" onRequestClose={() => setPlaying(false)}>
-          <ScrollView style={{ backgroundColor: '#12062a' }}><Button title="✕ Back to room" onPress={() => setPlaying(false)} /><GameHub request={(path, method, body) => api(path, token, method, body)} /></ScrollView>
+          <ScrollView style={{ backgroundColor: '#12062a' }}><Button title="✕ Back to room" onPress={() => setPlaying(false)} /><View style={s.dock}>
+            <View style={s.dockBox}><Arena pk={pk} ask={ask} note={note} team={() => call('pk', { team: true }).then(() => setPlaying(false)).catch(fail)} start={(no) => call('pk', { no }).then((r) => setNote(r.wait || '')).catch(fail)} accept={() => call('pkaccept').then(() => { setAsk(''); setPlaying(false); }).catch(fail)} /></View>
+            <View style={s.dockBox}><BagButton send={(amount) => call('bag', { amount }).then(() => setPlaying(false)).catch(fail)} /></View>
+          </View><GameHub request={(path, method, body) => api(path, token, method, body)} /></ScrollView>
         </Modal>
-        <View style={s.dock}>
-          <View style={s.dockBox}><Arena pk={pk} ask={ask} note={note} team={mod ? () => call('pk', { team: true }).catch(fail) : undefined} start={(no) => call('pk', { no }).then((r) => setNote(r.wait || '')).catch(fail)} accept={() => call('pkaccept').then(() => setAsk('')).catch(fail)} /></View>
-          <View style={s.dockBox}><BagButton send={(amount) => call('bag', { amount }).catch(fail)} /></View>
-        </View>
         {(pick !== null || power) && (
           <Modal transparent animationType="slide" onRequestClose={() => { setPick(null); setPower(false); }}>
             <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.4)' }} onPress={() => { setPick(null); setPower(false); }} />
