@@ -4,7 +4,7 @@ import { Pressable } from './Motion';
 import { THEMES } from './themeList';
 import { read, save } from './cache';
 
-export const RANK: Record<string, { color: string; icon: string }> = { official: { color: '#ffd23f', icon: '👑 ' }, cs: { color: '#35e0ff', icon: '🎧 ' }, manager: { color: '#59ff9c', icon: '💼 ' } };
+export const RANK: Record<string, { color: string; icon: string }> = { owner: { color: '#e879ff', icon: '🦅 ' }, official: { color: '#ffb300', icon: '👑 ' }, cs: { color: '#35e0ff', icon: '🎧 ' }, manager: { color: '#59ff9c', icon: '💼 ' }, bdadmin: { color: '#c79bff', icon: '🛡️ ' }, agency: { color: '#ff9f43', icon: '🏢 ' }, host: { color: '#ff7eb6', icon: '🎤 ' } };
 export const rankStyle = (rank?: string) => (rank && RANK[rank] ? { color: RANK[rank].color, fontWeight: '900' as const, textShadowColor: RANK[rank].color, textShadowRadius: 8 } : undefined);
 const FLAG: Record<string, string> = { Official: '👑', 'Pakistan': '🇵🇰', 'India': '🇮🇳', 'Nepal': '🇳🇵', 'Bangladesh': '🇧🇩', 'Saudi Arabia': '🇸🇦', 'UAE': '🇦🇪', 'UK': '🇬🇧', 'USA': '🇺🇸', 'China': '🇨🇳', 'Turkey': '🇹🇷', 'Malaysia': '🇲🇾', 'Indonesia': '🇮🇩', 'Bhutan': '🇧🇹' };
 export type Club = { id: string; country: string; active: boolean; count: number };

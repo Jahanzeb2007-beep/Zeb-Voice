@@ -25,6 +25,7 @@ impl Directory {
             let list = self.env.var("OFFICIAL_EMAILS").map(|v| v.to_string()).unwrap_or_default();
             if email.eq_ignore_ascii_case(OWNER) || list.split(',').any(|x| x.trim().eq_ignore_ascii_case(&email)) { return roles::OFFICIAL.into(); }
         }
+        if self.load::<bool>(format!("official:{uid}")).await == Some(true) { return roles::OFFICIAL.into(); }
         self.load::<Seller>(format!("seller:{uid}")).await.map(|s| s.role).unwrap_or_default()
     }
 
@@ -93,7 +94,9 @@ impl Directory {
             return fail("Only for the Official and coin sellers", 403);
         }
         let field = |k: &str, n: usize| cut(body[k].as_str().unwrap_or(""), n);
-        let target = field("uid", 24).to_lowercase();
+        let mut target = field("uid", 24).to_lowercase();
+        // The Data Center accepts a public ID (PAK001) as well.
+        if let Some(owner) = self.load::<String>(format!("idowner:{target}")).await { target = owner; }
         let amount = body["coins"].as_u64().unwrap_or(0);
         if path == "/api/data/send" {
             if let Err(e) = self.send(uid, &target, amount).await { return fail(e, 400); }

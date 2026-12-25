@@ -13,6 +13,7 @@ mod store;
 mod recharge;
 mod auth;
 mod roles;
+mod gifts;
 mod data;
 // Free daily exchange rates (the app shows the credit they ask for).
 const RATES: &str = "https://open.er-api.com/v6/latest/USD";
@@ -58,6 +59,15 @@ async fn main(req: Request, env: Env, _ctx: Context) -> Result<Response> {
     }
 }
 
+#[derive(Serialize, Deserialize)]
+struct Pk { peer: String, ends: u64, mine: u64, theirs: u64, told: u64 }
+impl Pk {
+    fn view(&self) -> Value { json!({ "t": "pk", "mine": self.mine, "theirs": self.theirs, "left": self.ends.saturating_sub(Date::now().as_millis()) }) }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Bag { owner: String, amount: u64, at: u64, grabs: Vec<(String, bool, u64)> }
+
 #[derive(Serialize, Deserialize, Clone, Default)]
 struct Person {
     id: String,
@@ -71,6 +81,8 @@ struct Person {
     rank: String,
     since: u64,
     pull: Option<String>,
+    #[serde(default)]
+    purse: u64, // coins already taken from the account, waiting to be gifted
 }
 
 fn person(ws: &WebSocket) -> Person {
@@ -92,6 +104,28 @@ impl DurableObject for Room {
     }
 
     async fn fetch(&self, req: Request) -> Result<Response> {
+        let at = req.url()?;
+        if at.path() == "/pk" {
+            let get = |k: &str| query(&at, k).unwrap_or_default();
+            let (from, kind, v) = (get("from"), get("kind"), get("v").parse::<u64>().unwrap_or(0));
+            if kind == "invite" {
+                self.state.storage().put("pkask", &from).await?;
+                self.send(json!({ "t": "pkask", "from": from }), None);
+            } else if kind == "start" {
+                self.pk_start(&from, v).await?;
+            } else if let Some(mut pk) = self.state.storage().get::<Pk>("pk").await? {
+                if pk.peer == from {
+                    pk.theirs = pk.theirs.max(v);
+                    self.state.storage().put("pk", &pk).await?;
+                    self.send(pk.view(), None);
+                }
+            }
+            return Response::ok("");
+        }
+        if at.path() == "/announce" {
+            self.send(json!({ "t": "banner", "room": query(&at, "room"), "amount": query(&at, "amount") }), None);
+            return Response::ok("");
+        }
         if req.headers().get("Upgrade")?.as_deref() != Some("websocket") {
             return Response::error("websocket", 426);
         }
@@ -125,6 +159,24 @@ impl DurableObject for Room {
         Response::from_websocket(pair.client)
     }
 
+    async fn alarm(&self) -> Result<Response> {
+        let Some(bag) = self.state.storage().get::<Bag>("bag").await? else { return Response::ok("") };
+        self.state.storage().delete("bag").await?;
+        // Mic sitters weigh more, early taps weigh more, the last 5 seconds get nothing.
+        let n = bag.grabs.len() as u64;
+        let weights: Vec<u64> = bag.grabs.iter().enumerate().map(|(i, g)| if g.2 >= 39_000 { 0 } else { (n - i as u64) * if g.1 { 3 } else { 2 } }).collect();
+        let total: u64 = weights.iter().sum();
+        let mut paid = 0;
+        for (g, w) in bag.grabs.iter().zip(&weights) {
+            let share = if total == 0 { 0 } else { bag.amount * w / total };
+            paid += share;
+            self.pay(&g.0, share).await;
+        }
+        self.pay(&bag.owner, bag.amount - paid).await;
+        self.send(json!({ "t": "burst", "got": bag.grabs.iter().zip(&weights).map(|(g, w)| json!([g.0, if total == 0 { 0 } else { bag.amount * w / total }])).collect::<Vec<_>>() }), None);
+        Response::ok("")
+    }
+
     async fn websocket_message(&self, ws: WebSocket, message: WebSocketIncomingMessage) -> Result<()> {
         let WebSocketIncomingMessage::String(raw) = message else { return Ok(()) };
         let m: Value = serde_json::from_str(&raw).unwrap_or_default();
@@ -137,6 +189,8 @@ impl DurableObject for Room {
     }
 
     async fn websocket_close(&self, ws: WebSocket, _code: usize, _reason: String, _clean: bool) -> Result<()> {
+        let p = person(&ws);
+        if let Some(uid) = &p.uid { self.pay(uid, p.purse).await; }
         self.mic_done(&person(&ws)).await;
         self.broadcast_state(Some(&person(&ws).id)).await;
         Ok(())
@@ -146,6 +200,8 @@ impl DurableObject for Room {
         self.mic_done(&person(&ws)).await;
         let mut gone = person(&ws);
         gone.since = 0;
+        if let Some(uid) = gone.uid.clone() { self.pay(&uid, gone.purse).await; }
+        gone.purse = 0;
         ws.serialize_attachment(&gone).ok();
         self.broadcast_state(Some(&gone.id)).await;
         Ok(())
@@ -153,6 +209,33 @@ impl DurableObject for Room {
 }
 
 impl Room {
+    async fn pk_tell(&self, peer: &str, from: &str, kind: &str, v: u64) -> Result<()> {
+        let stub = self.env.durable_object("ROOM")?.id_from_name(peer)?.get_stub()?;
+        stub.fetch_with_str(&format!("https://room/pk?from={from}&kind={kind}&v={v}")).await?;
+        Ok(())
+    }
+
+    async fn pk_start(&self, peer: &str, ends: u64) -> Result<()> {
+        let pk = Pk { peer: peer.into(), ends, mine: 0, theirs: 0, told: 0 };
+        self.state.storage().put("pk", &pk).await?;
+        self.send(pk.view(), None);
+        Ok(())
+    }
+
+    async fn lease(&self, ws: &WebSocket, uid: &str, need: u64, want: u64) -> Result<()> {
+        let mut res = directory(&self.env)?.fetch_with_str(&format!("https://dir/internal/gift?uid={uid}&price={need}&want={want}")).await?;
+        if res.status_code() != 200 { return Err(Error::RustError("Not enough coins".into())) }
+        let got = res.json::<Value>().await?["got"].as_u64().unwrap_or(0);
+        let mut p = person(ws);
+        p.purse = p.purse.saturating_add(got);
+        ws.serialize_attachment(&p)
+    }
+
+    async fn pay(&self, uid: &str, amount: u64) {
+        if amount == 0 { return; }
+        if let Ok(dir) = directory(&self.env) { dir.fetch_with_str(&format!("https://dir/internal/refund?uid={uid}&amount={amount}")).await.ok(); }
+    }
+
     async fn mic_done(&self, p: &Person) {
         let Some(uid) = &p.uid else { return };
         if p.since == 0 { return; }
@@ -328,6 +411,81 @@ impl Room {
                     self.sfu(&format!("/sessions/{pull}/renegotiate"), Method::Put, Some(body)).await?;
                 }
             }
+            "gift" => {
+                let id = m["gift"].as_u64().unwrap_or(u64::MAX);
+                let Some(uid) = me.uid.clone() else { return Err(Error::RustError("Sign in to send gifts".into())) };
+                let n = m["n"].as_u64().unwrap_or(1).clamp(1, 999);
+                let Some(price) = gifts::price(id).and_then(|p| p.checked_mul(n)) else { return Err(Error::RustError("Unknown gift".into())) };
+                let to = m["to"].as_str().unwrap_or("");
+                let Some((_, other)) = self.people(None).into_iter().find(|(_, p)| p.uid.as_deref() == Some(to)) else { return Err(Error::RustError("This person left the room".into())) };
+                if person(ws).purse < price { self.lease(ws, &uid, price, price.saturating_mul(20)).await?; }
+                let mut p = person(ws); // no await from here to the save, so two gifts cannot spend the same coins
+                let Some(left) = p.purse.checked_sub(price) else { return Err(Error::RustError("Not enough coins".into())) };
+                p.purse = left;
+                ws.serialize_attachment(&p)?;
+                if let Some(mut pk) = self.state.storage().get::<Pk>("pk").await? {
+                    let now = Date::now().as_millis();
+                    if now < pk.ends {
+                        pk.mine = pk.mine.saturating_add(price);
+                        // Tell the other room at most every 3 seconds, to save requests.
+                        let tell = now >= pk.told + 3_000;
+                        if tell { pk.told = now; }
+                        self.state.storage().put("pk", &pk).await?;
+                        self.send(pk.view(), None);
+                        if tell { self.pk_tell(&pk.peer, &uuid_safe(&me.room), "score", pk.mine).await?; }
+                    }
+                }
+                self.send(json!({ "t": "gift", "gift": id, "n": n, "rank": me.rank, "name": me.name, "to": other.name }), None);
+            }
+            "bag" => {
+                let amount = m["amount"].as_u64().unwrap_or(0);
+                let Some(uid) = me.uid.clone() else { return Err(Error::RustError("Sign in first".into())) };
+                if ![1_000_000, 2_000_000, 3_000_000].contains(&amount) { return Err(Error::RustError("Choose a bag".into())) }
+                if self.state.storage().get::<Bag>("bag").await?.is_some() { return Err(Error::RustError("A bag is already open".into())) }
+                if person(ws).purse < amount { self.lease(ws, &uid, amount, amount).await?; }
+                let mut p = person(ws);
+                p.purse = p.purse.checked_sub(amount).ok_or_else(|| Error::RustError("Not enough coins".into()))?;
+                ws.serialize_attachment(&p)?;
+                self.state.storage().put("bag", &Bag { owner: uid, amount, at: Date::now().as_millis(), grabs: Vec::new() }).await?;
+                self.state.storage().set_alarm(std::time::Duration::from_secs(44)).await?;
+                self.send(json!({ "t": "bag", "amount": amount, "name": me.name }), None);
+                directory(&self.env)?.fetch_with_str(&format!("https://dir/internal/announce?room={}&amount={amount}", uuid_safe(&me.room))).await?;
+            }
+            "pk" | "pkaccept" => {
+                if me.seat.is_none() { return Err(Error::RustError("Take a mic first".into())) }
+                let now = Date::now().as_millis();
+                if self.state.storage().get::<Pk>("pk").await?.is_some_and(|p| now < p.ends) { return Err(Error::RustError("PK is already running".into())) }
+                let room = uuid_safe(&me.room);
+                let (mut peer, mut accepted) = (String::new(), false);
+                if m["t"] == "pkaccept" {
+                    peer = self.state.storage().get::<String>("pkask").await?.unwrap_or_default();
+                    accepted = true;
+                } else {
+                    let no: String = m["no"].as_str().unwrap_or("").chars().filter(|c| c.is_ascii_digit()).take(8).collect();
+                    let mut res = directory(&self.env)?.fetch_with_str(&format!("https://dir/internal/pkfind?room={room}&no={no}")).await?;
+                    let found = res.json::<Value>().await?["peer"].as_str().unwrap_or("").to_string();
+                    if !no.is_empty() && found != room { self.pk_tell(&found, &room, "invite", 0).await?; return Ok(json!({ "wait": "Invite sent" })); }
+                    if no.is_empty() { peer = found; accepted = !peer.is_empty(); }
+                }
+                if !accepted || peer.is_empty() { return Ok(json!({ "wait": "Waiting for another room" })) }
+                // 5 second countdown, then 5 minutes.
+                let ends = now + 305_000;
+                self.pk_start(&peer, ends).await?;
+                self.pk_tell(&peer, &room, "start", ends).await?;
+            }
+            "pkend" => {
+                if let Some(pk) = self.state.storage().get::<Pk>("pk").await? {
+                    if Date::now().as_millis() >= pk.ends { self.pk_tell(&pk.peer, &uuid_safe(&me.room), "score", pk.mine).await?; }
+                }
+            }
+            "grab" => {
+                let Some(uid) = me.uid.clone() else { return Ok(json!({})) };
+                let Some(mut bag) = self.state.storage().get::<Bag>("bag").await? else { return Ok(json!({})) };
+                if bag.grabs.len() < 40 && !bag.grabs.iter().any(|g| g.0 == uid) {
+                    bag.grabs.push((uid, me.seat.is_some(), Date::now().as_millis().saturating_sub(bag.at)));
+                    self.state.storage().put("bag", &bag).await?;
+                }
+            }
             "state" => self.broadcast_state(None).await,
             _ => {}
         }
@@ -463,7 +621,7 @@ impl Directory {
     // Uploads: a normal user once in 2 days, anyone with a role once a day.
     async fn upload_wait(&self, uid: &str, kind: &str) -> Option<String> {
         let last = self.load::<u64>(format!("upat:{kind}:{uid}")).await?;
-        let staff = !self.role(uid).await.is_empty() || !self.rank(uid).await.is_empty();
+        let staff = !self.role(uid).await.is_empty() || !self.base_rank(uid).await.is_empty();
         let next = last + if staff { 86_400_000 } else { 172_800_000 };
         let now = Date::now().as_millis();
         (now < next).then(|| format!("Nayi image {} ghante baad upload kar sakte hain", (next - now + 3_599_999) / 3_600_000))
@@ -495,14 +653,78 @@ impl Directory {
         let role = self.role(uid).await;
         if role == roles::OFFICIAL { list.push("official".into()); }
         if role == roles::SELLER || role == roles::OFFICIAL_SELLER { list.push("coinseller".into()); }
+        if self.load::<u64>(format!("viptill:{uid}")).await.unwrap_or(0) > Date::now().as_millis() { list.push("vip1".into()); }
         list
     }
 
     // Decides the colour of the user's name.
+    // Public ID such as PAK001: given once, never changes. Each prefix has its own count.
+    async fn code(&self, uid: &str, country: &str) -> String {
+        if let Some(c) = self.load::<String>(format!("code:{uid}")).await { return c; }
+        let p: String = country.chars().filter(|c| c.is_ascii_alphabetic()).take(3).collect::<String>().to_ascii_uppercase();
+        if p.len() < 2 { return String::new(); }
+        let n = self.load::<u32>(format!("idseq:{p}")).await.unwrap_or(0) + 1;
+        let code = format!("{p}{n:03}");
+        if self.write(format!("idseq:{p}"), &n).await.is_err()
+            || self.write(format!("idowner:{}", code.to_lowercase()), &uid).await.is_err()
+            || self.write(format!("code:{uid}"), &code).await.is_err() { return String::new(); }
+        code
+    }
+
+    async fn image_list(&self) -> Result<Value> {
+            let map = self.state.storage().list_with_options(ListOptions::new().prefix("imgv:")).await?;
+            let mut list = serde_json::Map::new();
+            for key in map.keys() {
+                if let Some(k) = key?.as_string() {
+                    if let Some(at) = self.load::<u64>(k.clone()).await { list.insert(k.trim_start_matches("imgv:").into(), at.into()); }
+                }
+            }
+        Ok(Value::Object(list))
+    }
+
+    async fn room_list(&self) -> Result<Value> {
+            let map = self.state.storage().list_with_options(ListOptions::new().prefix("room:")).await?;
+            let mut rooms = Vec::new();
+            for key in map.keys() {
+                if let Some(k) = key?.as_string() {
+                    if let Some(mut room) = self.load::<RoomInfo>(k).await {
+                        if room.id.len() > 3 && room.no.is_empty() {
+                            room.no = self.room_no(&room.id).await;
+                            self.write(format!("room:{}", room.id), &room).await?;
+                        }
+                        rooms.push(room);
+                    }
+                }
+            }
+            rooms.sort_by(|a, b| b.count.total_cmp(&a.count));
+            rooms.truncate(100);
+        Ok(json!(rooms))
+    }
+
+    async fn me_view(&self, uid: &str, ip: String) -> Result<Value> {
+            let p = self.load::<Profile>(format!("user:{uid}")).await.unwrap_or_default();
+            let code = self.code(uid, &p.country).await;
+            let ip = ip;
+            Ok(json!({ "code": code, "ip": ip, "email": self.load::<String>(format!("email:{uid}")).await, "rank": self.rank(uid).await, "uid": uid, "username": p.username, "gender": p.gender, "account": self.load::<bool>(format!("linked:{uid}")).await.is_some(), "dob": p.dob, "country": p.country, "bio": p.bio, "family": self.family_home(uid).await.map(|f| if f.tag.is_empty() { f.name } else { f.tag }) }))
+    }
+
+    async fn owner(&self, uid: &str) -> bool {
+        self.load::<String>(format!("email:{uid}")).await.is_some_and(|e| e.eq_ignore_ascii_case(data::OWNER))
+    }
+
     async fn rank(&self, uid: &str) -> &'static str {
+        let base = self.base_rank(uid).await;
+        if self.load::<bool>(format!("verified:{uid}")).await != Some(true) { return base; }
+        match base { "" => "verified", "vip" => "vip:v", "svip" => "svip:v", other => other }
+    }
+
+    async fn base_rank(&self, uid: &str) -> &'static str {
+        if self.owner(uid).await { return "owner"; }
         if self.role(uid).await == roles::OFFICIAL { return "official"; }
         let badges = self.badges(uid).await;
-        if badges.iter().any(|b| b == "cs") { "cs" } else if badges.iter().any(|b| b == "manager") { "manager" } else { "" }
+        let has = |x: &str| badges.iter().any(|b| b == x);
+        for r in ["cs", "manager", "bdadmin", "agency", "host"] { if has(r) { return r; } }
+        if self.svip(uid).await > 0 { "svip" } else if badges.iter().any(|b| b.starts_with("vip")) { "vip" } else { "" }
     }
 
     async fn has_frame(&self, uid: &str, inv: &Inventory, id: &str) -> bool {
@@ -539,6 +761,46 @@ impl DurableObject for Directory {
             let tag = self.family_home(&uid).await.map(|f| f.tag).unwrap_or_default();
             return Response::from_json(&json!({ "username": name, "tag": tag, "rank": self.rank(&uid).await }));
         }
+        if path == "/internal/gift" {
+            let uid = query(&url, "uid").unwrap_or_default();
+            let num = |k: &str| query(&url, k).and_then(|p| p.parse::<u64>().ok()).unwrap_or(u64::MAX);
+            let (coins, need) = (self.coins(&uid).await, num("price"));
+            let got = coins.min(num("want").max(need));
+            if got < need { return fail("Not enough coins", 400) }
+            self.set_coins(&uid, coins - got).await?;
+            return Response::from_json(&json!({ "got": got }));
+        }
+        if path == "/internal/pkfind" {
+            let room = query(&url, "room").unwrap_or_default();
+            let no = query(&url, "no").unwrap_or_default();
+            let now = Date::now().as_millis();
+            let peer = if !no.is_empty() {
+                self.load::<String>(format!("roomnum:{no}")).await.unwrap_or(no)
+            } else {
+                match self.load::<(String, u64)>("pkwait".into()).await {
+                    Some((other, at)) if other != room && !other.is_empty() && now < at + 60_000 => { self.write("pkwait".into(), &(String::new(), 0u64)).await?; other }
+                    _ => { self.write("pkwait".into(), &(room.clone(), now)).await?; String::new() }
+                }
+            };
+            return Response::from_json(&json!({ "peer": peer }));
+        }
+        if path == "/internal/refund" {
+            let uid = query(&url, "uid").unwrap_or_default();
+            let amount = query(&url, "amount").and_then(|p| p.parse::<u64>().ok()).unwrap_or(0);
+            let coins = self.coins(&uid).await;
+            self.set_coins(&uid, coins.saturating_add(amount)).await?;
+            return Response::ok("");
+        }
+        if path == "/internal/announce" {
+            let from = query(&url, "room").unwrap_or_default();
+            let amount = query(&url, "amount").unwrap_or_default();
+            let ids: Vec<String> = self.room_list().await?.as_array().map(|l| l.iter().filter(|r| r["count"].as_f64().unwrap_or(0.0) > 0.0).filter_map(|r| r["id"].as_str().map(String::from)).filter(|id| *id != from).take(40).collect()).unwrap_or_default();
+            for id in ids {
+                let stub = self.env.durable_object("ROOM")?.id_from_name(&id)?.get_stub()?;
+                stub.fetch_with_str(&format!("https://room/announce?room={from}&amount={amount}")).await.ok();
+            }
+            return Response::ok("");
+        }
         if path == "/internal/mic" {
             let key = format!("mic:{}:{}", query(&url, "uid").unwrap_or_default(), family::today());
             let add: u64 = query(&url, "ms").and_then(|n| n.parse().ok()).unwrap_or(0);
@@ -571,16 +833,6 @@ impl DurableObject for Directory {
                 found = Some(room);
             }
             return Response::from_json(&found);
-        }
-        if path == "/api/images" && method == Method::Get {
-            let map = self.state.storage().list_with_options(ListOptions::new().prefix("imgv:")).await?;
-            let mut list = serde_json::Map::new();
-            for key in map.keys() {
-                if let Some(k) = key?.as_string() {
-                    if let Some(at) = self.load::<u64>(k.clone()).await { list.insert(k.trim_start_matches("imgv:").into(), at.into()); }
-                }
-            }
-            return Response::from_json(&list);
         }
         if let Some(uid) = path.strip_prefix("/api/avatar/") {
             let photo = self.photo(uid).await;
@@ -620,14 +872,11 @@ impl DurableObject for Directory {
             let body: Value = req.json().await?;
             return self.login(body).await;
         }
-        if path == "/api/code" && method == Method::Post {
-            let ip = req.headers().get("CF-Connecting-IP")?.unwrap_or_default();
-            let body: Value = req.json().await?;
-            return self.send_code(body, ip).await;
-        }
         if path == "/api/register" && method == Method::Post {
             return Response::from_json(&json!({ "token": uuid::Uuid::new_v4().to_string() }));
         }
+        if path == "/api/images" && method == Method::Get { return Response::from_json(&self.image_list().await?); }
+        if path == "/api/rooms" && method == Method::Get { return Response::from_json(&self.room_list().await?); }
         if path == "/api/clubs" && method == Method::Get {
             // A CS room is open once someone from that country has the CS role.
             let map = self.state.storage().list_with_options(ListOptions::new().prefix("staff:cs:")).await?;
@@ -645,24 +894,6 @@ impl DurableObject for Directory {
             }
             return Response::from_json(&clubs);
         }
-        if path == "/api/rooms" && method == Method::Get {
-            let map = self.state.storage().list_with_options(ListOptions::new().prefix("room:")).await?;
-            let mut rooms = Vec::new();
-            for key in map.keys() {
-                if let Some(k) = key?.as_string() {
-                    if let Some(mut room) = self.load::<RoomInfo>(k).await {
-                        if room.id.len() > 3 && room.no.is_empty() {
-                            room.no = self.room_no(&room.id).await;
-                            self.write(format!("room:{}", room.id), &room).await?;
-                        }
-                        rooms.push(room);
-                    }
-                }
-            }
-            rooms.sort_by(|a, b| b.count.total_cmp(&a.count));
-            rooms.truncate(100);
-            return Response::from_json(&rooms);
-        }
         let Some(token) = req.headers().get("Authorization")?.and_then(|h| h.strip_prefix("Bearer ").map(String::from)) else {
             return fail("Not allowed", 401);
         };
@@ -671,10 +902,6 @@ impl DurableObject for Directory {
         }
         let uid = uid_of(&token);
         let old = self.load::<Profile>(format!("user:{uid}")).await;
-        if path == "/api/me" && method == Method::Get {
-            let p = old.unwrap_or_default();
-            return Response::from_json(&json!({ "rank": self.rank(&uid).await, "uid": uid, "username": p.username, "gender": p.gender, "account": self.load::<bool>(format!("linked:{uid}")).await.is_some(), "dob": p.dob, "country": p.country, "bio": p.bio, "family": self.family_home(&uid).await.map(|f| if f.tag.is_empty() { f.name } else { f.tag }) }));
-        }
         if path == "/api/families" && method == Method::Get {
             let map = self.state.storage().list_with_options(ListOptions::new().prefix("family:")).await?;
             let mut list = Vec::new();
@@ -751,6 +978,73 @@ impl DurableObject for Directory {
             self.write(format!("inv:{uid}"), &inv).await?;
             return self.store_view(&uid).await;
         }
+        // One request gives the app everything it needs when it opens.
+        if (path == "/api/me" || path == "/api/boot") && method == Method::Get {
+            let ip = req.headers().get("CF-IPCountry")?.unwrap_or_default();
+            let me = self.me_view(&uid, ip).await?;
+            if path == "/api/me" { return Response::from_json(&me); }
+            let worn = self.inventory(&uid).await.worn;
+            return Response::from_json(&json!({ "me": me, "rooms": self.room_list().await?, "images": self.image_list().await?, "worn": worn }));
+        }
+        if let Some(who) = path.strip_prefix("/api/profile/") {
+            let p = self.load::<Profile>(format!("user:{who}")).await.unwrap_or_default();
+            let code = self.code(who, &p.country).await;
+            let family = self.family_home(who).await.map(|f| f.name);
+            return Response::from_json(&json!({ "username": p.username, "code": code, "country": p.country, "gender": p.gender, "bio": p.bio, "family": family, "rank": self.rank(who).await, "medals": self.badges(who).await }));
+        }
+        if path == "/api/official" && method == Method::Post {
+            if !self.owner(&uid).await { return fail("Only the owner can do this", 403); }
+            let who = body["uid"].as_str().unwrap_or_default();
+            if self.load::<Profile>(format!("user:{who}")).await.is_none() { return fail("No such user", 400); }
+            self.write(format!("official:{who}"), &(body["remove"].as_bool() != Some(true))).await?;
+            return Response::from_json(&json!({}));
+        }
+        // Invite code = the inviter's public ID. One reward per account and per phone.
+        if path == "/api/invite" && method == Method::Post {
+            let text = |k: &str| body[k].as_str().unwrap_or_default().trim().to_lowercase();
+            let (code, device) = (text("code"), text("device"));
+            if self.load::<String>(format!("email:{uid}")).await.is_none() { return fail("Sign in with Google first", 401); }
+            let Some(from) = self.load::<String>(format!("idowner:{code}")).await else { return fail("Wrong invitation code", 400) };
+            if from == uid || device.is_empty() || device.len() > 80 { return fail("This code cannot be used", 400); }
+            if self.load::<bool>(format!("invdev:{device}")).await.is_some() || self.load::<String>(format!("invby:{uid}")).await.is_some() { return fail("Invite already used on this phone or account", 409); }
+            self.write(format!("invdev:{device}"), &true).await?;
+            self.write(format!("invby:{uid}"), &from).await?;
+            self.write(format!("viptill:{uid}"), &(Date::now().as_millis() + 7 * store::DAY)).await?;
+            let coins = self.coins(&uid).await;
+            self.set_coins(&uid, coins.saturating_add(30_000)).await?;
+            return Response::from_json(&json!({}));
+        }
+        if path == "/api/selfie" && method == Method::Post {
+            if self.load::<String>(format!("email:{uid}")).await.is_none() { return fail("Sign in with Google first", 401); }
+            let image = body["image"].as_str().unwrap_or_default();
+            if image.len() < 100 || image.len() > 90_000 { return fail("Take the selfie again", 400); }
+            let hash: String = Sha256::digest(image.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+            if self.load::<String>(format!("selfhash:{hash}")).await.is_some_and(|o| o != uid) { return fail("This picture is already used", 409); }
+            self.write(format!("selfhash:{hash}"), &uid).await?;
+            self.write(format!("selfie:{uid}"), &image).await?;
+            return Response::from_json(&json!({}));
+        }
+        if path.starts_with("/api/selfies") {
+            if self.role(&uid).await != roles::OFFICIAL { return fail("Only an Official can check selfies", 403); }
+            if method == Method::Post {
+                let who = body["uid"].as_str().unwrap_or_default();
+                if body["ok"].as_bool() == Some(true) { self.write(format!("verified:{who}"), &true).await?; }
+                self.state.storage().delete(&format!("selfie:{who}")).await?;
+            }
+            let map = self.state.storage().list_with_options(ListOptions::new().prefix("selfie:").limit(1)).await?;
+            let mut next = Value::Null;
+            for key in map.keys() {
+                if let Some(k) = key?.as_string() {
+                    let who = k.trim_start_matches("selfie:").to_string();
+                    let name = self.load::<Profile>(format!("user:{who}")).await.map(|p| p.username);
+                    next = json!({ "uid": who, "name": name, "image": self.load::<String>(k).await, "photo": self.photo(&who).await });
+                }
+            }
+            return Response::from_json(&json!({ "next": next }));
+        }
+        if path == "/api/password" && method == Method::Post {
+            return self.set_password(&token, &body).await;
+        }
         if path == "/api/me" && method == Method::Put {
             let photo = body["photo"].as_str().filter(|p| p.len() <= 90_000).map(String::from);
             let mut gender = field("gender", 6);
@@ -759,6 +1053,12 @@ impl DurableObject for Directory {
                 if let Some(wait) = self.upload_wait(&uid, "photo").await { return fail(&wait, 429); }
             }
             let uploaded = photo.is_some();
+            let (before, next) = (old.as_ref().map(|p| p.country.clone()).unwrap_or_default(), field("country", 40));
+            let moved = before != next;
+            if moved && !before.is_empty() {
+                let at = self.load::<u64>(format!("countryat:{uid}")).await.unwrap_or(0);
+                if Date::now().as_millis() < at + 30 * store::DAY { return fail("Country can be changed only after 30 days", 429); }
+            }
             let profile = Profile {
                 gender,
                 username: field("username", 20),
@@ -771,6 +1071,8 @@ impl DurableObject for Directory {
                 return fail("Username is required", 400);
             }
             self.write(format!("user:{uid}"), &profile).await?;
+            if moved { self.write(format!("countryat:{uid}"), &Date::now().as_millis()).await?; }
+            self.code(&uid, &profile.country).await;
             if uploaded {
                 self.write(format!("upat:photo:{uid}"), &Date::now().as_millis()).await?;
                 self.image_changed(&uid).await?;

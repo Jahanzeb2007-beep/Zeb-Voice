@@ -30,6 +30,8 @@ export async function refreshImages(url: string, force = false) {
   return true;
 }
 
+export function setImages(list: Record<string, number>) { images = list; imagesAt = Date.now(); save('images', images); }
+
 // Frames of the people on the seats, kept for one day.
 type Frames = Record<string, { frame: string; at: number }>;
 const frames = read<Frames>('frames', {});

@@ -2,16 +2,22 @@ import { useEffect, useRef, useState } from 'react';
 import { Alert, AppState, BackHandler, FlatList, Image, ImageBackground, Modal, PermissionsAndroid, ScrollView, StatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Nav, Pressable, Reveal, Sparkles } from './Motion';
 import * as SecureStore from 'expo-secure-store';
-import { framesFor, imageChanged, imageNo, keepFrames, read, refreshImages, save as keep } from './cache';
+import { framesFor, imageChanged, imageNo, keepFrames, read, setImages, refreshImages, save as keep } from './cache';
 import Settings, { notifyUpdate } from './Settings';
 import { CountryPicker, Gender, ProfileSetup, Splash, Welcome } from './Auth';
+import { Name } from './Name';
+import { GiftFx, GiftPanel } from './GiftFx';
+import { Gift, GIFTS } from './gifts';
+import { LuckyBag, ProfileCard } from './Social';
+import { Arena, Pk } from './Arena';
+import * as Application from 'expo-application';
 import * as ImagePicker from 'expo-image-picker';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { mediaDevices, MediaStream, RTCPeerConnection } from 'react-native-webrtc';
 import { Page, soon } from './screens';
 import { C } from './theme';
 import { ThemeBg, ThemeStore } from './Themes';
-import { Club, Clubs, RoomNumber, RoomSearch, RANK, rankStyle } from './Clubs';
+import { Club, Clubs, RoomNumber, RoomSearch, RANK } from './Clubs';
 import { FireSeat } from './LuxeFx';
 import { Luxe, TopCards } from './LuxeCards';
 import { BOOST, levels, lowData, MIC } from './voice';
@@ -28,7 +34,7 @@ const FLAGS: Record<string, string> = { Pakistan: '🇵🇰', India: '🇮🇳',
 type Room = { id: string; name: string; owner: string; count: number; no?: string; country?: string; background?: number; bg_until?: number;  seats?: number };
 type Seat = { rank?: string; name: string; uid: string | null; sid: string | null } | null;
 type Member = { rank?: string; id: string; name: string; uid: string | null };
-type Profile = { rank?: string; uid?: string; username?: string; dob?: string; country?: string; bio?: string; family?: string; gender?: string; account?: boolean };
+type Profile = { rank?: string; uid?: string; username?: string; dob?: string; country?: string; bio?: string; family?: string; gender?: string; account?: boolean; code?: string; ip?: string; email?: string };
 type Line = { rank?: string; key: number; name: string; uid: string | null; text: string };
 
 async function api(path: string, token: string, method = 'GET', body?: object) {
@@ -76,11 +82,12 @@ export default function App() {
   useEffect(() => { if (tab === 'Home' && !room) newImages(); }, [tab, room]);
 
   const [worn, setWorn] = useState('');
-  useEffect(() => { if (token && me.uid) api(`/api/worn?u=${me.uid}`, token).then((w: Worn) => { keepFrames([me.uid!], w); setWorn(w[me.uid!] || ''); }).catch(() => {}); }, [token, me.uid, tab === 'Profile']);
+  useEffect(() => { if (token && me.uid && tab === 'Profile') api(`/api/worn?u=${me.uid}`, token).then((w: Worn) => { keepFrames([me.uid!], w); setWorn(w[me.uid!] || ''); }).catch(() => {}); }, [token, me.uid, tab === 'Profile']);
 
-  const loaded = useRef(0);
+  const loaded = useRef(Date.now());
+  const meAt = useRef(Date.now());
   const load = (force = false) => {
-    if (!force && Date.now() - loaded.current < 5 * 60000) return; // the saved list shows at once; a new one at most every 5 minutes
+    if (!force && Date.now() - loaded.current < 30 * 60000) return; // the saved list shows at once; a new one at most every 30 minutes
     loaded.current = Date.now();
     api('/api/rooms', token).then((list: Room[]) => { setRooms(list); keep('rooms', list); }).catch((e) => { loaded.current = 0; fail(e); });
   };
@@ -91,7 +98,14 @@ export default function App() {
         t = (await api('/api/register', '', 'POST')).token as string;
         await SecureStore.setItemAsync('token', t);
       }
-      const profile = await api('/api/me', t);
+      // Saved data shows at once; one request then refreshes everything.
+      const saved = read<Profile>('me', {});
+      if (saved.username) { setMe(saved); setToken(t); }
+      const boot = await api('/api/boot', t);
+      const profile = boot.me as Profile;
+      loaded.current = Date.now(); meAt.current = Date.now();
+      setRooms(boot.rooms); keep('rooms', boot.rooms); keep('me', profile); setImages(boot.images);
+      if (profile.uid) { keepFrames([profile.uid], { [profile.uid]: boot.worn }); setWorn(boot.worn); }
       setMe(profile); setToken(t);
       if (!profile.username) setTab('Edit');
     })().catch(fail);
@@ -103,6 +117,7 @@ export default function App() {
     return () => h.remove();
   }, []);
   const session = async (t: string) => {
+    keep('me', {});
     await SecureStore.setItemAsync('token', t);
     const profile = await api('/api/me', t);
     setMe(profile); setToken(t); setTab(profile.username ? 'Profile' : 'Edit');
@@ -114,7 +129,7 @@ export default function App() {
   };
   const logout = async () => { await session((await api('/api/register', '', 'POST')).token); };
   useEffect(() => { if (token && !room && tab === 'Home') load(); }, [token, room, tab]);
-  useEffect(() => { if (token && tab === 'Profile') api('/api/me', token).then(setMe).catch(fail); }, [tab]);
+  useEffect(() => { if (token && tab === 'Profile' && Date.now() - meAt.current > 30 * 60000) { meAt.current = Date.now(); api('/api/me', token).then((p: Profile) => { setMe(p); keep('me', p); }).catch(fail); } }, [tab]);
 
   const main = ['Home', 'Games', 'Explore', 'Message', 'Profile'];
   useEffect(() => {
@@ -144,8 +159,8 @@ export default function App() {
   if (splash || !token) return <Splash />;
   if (!me.account) return <Welcome login={login} />;
   if (!me.username || !me.gender) return <ProfileSetup key={me.uid} me={me} photo={picture('avatar', me.uid || '')} upload={pickImage}
-    save={async (body) => { await api('/api/me', token, 'PUT', body); if ((body as { photo?: string }).photo) imageChanged(me.uid!); setMe(await api('/api/me', token)); setTab('Home'); }} />;
-  if (room) return <RoomScreen room={room} token={token} owner={room.id === me.uid} onExit={() => setRoom(null)} />;
+    save={async (body) => { await api('/api/me', token, 'PUT', body); const code = (body as { invite?: string }).invite?.trim(); if (code) await api('/api/invite', token, 'POST', { code, device: Application.getAndroidId() }).catch(fail); if ((body as { photo?: string }).photo) imageChanged(me.uid!); setMe(await api('/api/me', token)); setTab('Home'); }} />;
+  if (room) return <RoomScreen key={room.id} onGo={(id) => setRoom({ id, name: 'Room', owner: '', count: 0 })} room={room} token={token} owner={room.id === me.uid} onExit={() => setRoom(null)} />;
   return (
     <View style={s.screen}>
       <StatusBar barStyle="light-content" />
@@ -184,10 +199,10 @@ export default function App() {
         <ScrollView>
           <View style={s.header}>
             <Avatar source={picture('avatar', me.uid || '')} size={58} frame={worn} />
-            <Text style={[s.heading, { flex: 1 }, rankStyle(me.rank)]}>{RANK[me.rank || '']?.icon}{me.username || 'Guest'}{me.family ? `  【${me.family}】` : ''}</Text>
+            <View style={{ flex: 1 }}><Name rank={me.rank} style={s.heading}>{`${RANK[me.rank || '']?.icon || ''}${me.username || 'Guest'}${me.family ? `  【${me.family}】` : ''}`}</Name></View>
             <Button title="Edit" onPress={() => setTab('Edit')} />
           </View>
-          <Text selectable style={s.dim}>ID: {me.uid}</Text>
+          <Text selectable style={s.dim}>ID: {me.code || me.uid}</Text>
           <View style={s.bar}>
             {['Contributed', 'Following', 'Followers', 'Visitors'].map((n) => (
               <Pressable key={n} style={s.center} onPress={soon}><Text style={s.bold}>0</Text><Text style={s.dim}>{n}</Text></Pressable>
@@ -229,7 +244,7 @@ export default function App() {
       ) : tab === 'Coins' ? (
         <Recharge request={(path, method, body) => api(path, token, method, body)} onBack={() => setTab('Profile')} />
       ) : tab === 'Settings' ? (
-        <Settings edit={() => setTab('Edit')} logout={logout} />
+        <Settings edit={() => setTab('Edit')} logout={logout} request={(path, method, body) => api(path, token, method, body)} invite={(code, device) => api('/api/invite', token, 'POST', { code, device })} setPassword={(password) => api('/api/password', token, 'POST', { password })} />
       ) : tab === 'Data Center' ? (
         <DataCenter request={(path, method, body) => api(path, token, method, body)} />
       ) : tab === 'Reward' ? (
@@ -263,7 +278,7 @@ function RoomFrame({ image, theme, children }: { image: number | null; theme: nu
   return image ? <ImageBackground style={s.fill} source={image}>{children}</ImageBackground> : <RoomBackground style={s.fill}>{children}</RoomBackground>;
 }
 
-function RoomScreen({ room, token, owner, onExit }: { room: Room; token: string; owner: boolean; onExit: () => void }) {
+function RoomScreen({ room, token, owner, onExit, onGo }: { onGo: (id: string) => void; room: Room; token: string; owner: boolean; onExit: () => void }) {
   const [info, setInfo] = useState<Room>(room);
   const [seats, setSeats] = useState<Seat[]>([]);
   const [people, setPeople] = useState<Member[]>([]);
@@ -272,6 +287,14 @@ function RoomScreen({ room, token, owner, onExit }: { room: Room; token: string;
   const [muted, setMuted] = useState(false);
   const [talking, setTalking] = useState('');
   const [emoji, setEmoji] = useState(false);
+  const [gifts, setGifts] = useState(false);
+  const [who, setWho] = useState('');
+  const [pk, setPk] = useState<Pk | null>(null);
+  const [ask, setAsk] = useState('');
+  const [note, setNote] = useState('');
+  const [bag, setBag] = useState<{ name: string; amount: number; until: number } | null>(null);
+  const [banner, setBanner] = useState<{ room: string; amount: string } | null>(null);
+  const [queue, setQueue] = useState<{ key: number; gift: Gift }[]>([]);
   const [edit, setEdit] = useState<(Room & { image?: string }) | null>(null);
     const [worn, setWorn] = useState<Worn>({});
   const seated = seats.map((x) => x?.uid).filter(Boolean).join(',');
@@ -325,6 +348,18 @@ function RoomScreen({ room, token, owner, onExit }: { room: Room; token: string;
         return m.error ? no?.(new Error(m.error)) : ok?.(m);
       }
       if (m.t === 'chat') return add(m.name, null, m.text, m.rank);
+      if (m.t === 'pk') { setAsk(''); setNote(''); return setPk({ mine: m.mine, theirs: m.theirs, until: Date.now() + m.left }); }
+      if (m.t === 'pkask') return setAsk(m.from);
+      if (m.t === 'bag') return setBag({ name: m.name, amount: m.amount, until: Date.now() + 44000 });
+      if (m.t === 'banner') { setBanner(m); return void setTimeout(() => setBanner(null), 40000); }
+      if (m.t === 'burst') { setBag(null); return add('Lucky bag', null, `burst! ${m.got.length} people joined`); }
+      if (m.t === 'gift') {
+        const gift = GIFTS[m.gift];
+        if (!gift) return;
+        add(m.name, null, `sent ${gift.name} x${m.n} to ${m.to}`, m.rank);
+        const key = live.current.key;
+        return setQueue((q) => [...q.slice(-4), { key, gift }]);
+      }
       if (m.t !== 'state') return;
       setSeats(m.seats); setPeople(m.people);
       if (m.room) setInfo(m.room);
@@ -385,12 +420,12 @@ function RoomScreen({ room, token, owner, onExit }: { room: Room; token: string;
         </View>
         <View style={s.wrap}>
           {seats.map((seat, i) => (
-            <Pressable key={i} style={s.seat} onPress={() => take(i).catch(fail)}>
+            <Pressable key={i} style={s.seat} onPress={() => take(i).catch(fail)} onLongPress={() => seat?.uid && setWho(seat.uid)}>
               <FireSeat talking={!!seat?.sid && talking.split(',').includes(seat.sid)}>
               {seat?.uid && worn[seat.uid] ? <Avatar source={picture('avatar', seat.uid)} size={42} frame={worn[seat.uid]} /> : (
               <View style={s.circle}>{seat?.uid ? <Image style={s.avatar} source={picture('avatar', seat.uid)} /> : <Text style={s.heart}>{seat ? '🎙' : '♡'}</Text>}</View>)}
               </FireSeat>
-              <Text style={[s.text, rankStyle(seat?.rank)]} numberOfLines={1}>{seat?.name || `No. ${i + 1}`}</Text>
+              <Name rank={seat?.rank} style={s.text} lines={1}>{seat?.name || `No. ${i + 1}`}</Name>
             </Pressable>
           ))}
         </View>
@@ -398,19 +433,24 @@ function RoomScreen({ room, token, owner, onExit }: { room: Room; token: string;
           {lines.map((line) => (
             <Reveal key={line.key}>
             <View style={s.line}>
-              {line.uid && <Image style={s.small} source={picture('avatar', line.uid)} />}
-              <Text style={[s.text, { flexShrink: 1 }]}><Text style={[s.name, rankStyle(line.rank)]}>{RANK[line.rank || '']?.icon}{line.name}  </Text>{line.text}</Text>
+              {line.uid && <Pressable onPress={() => setWho(line.uid!)}><Image style={s.small} source={picture('avatar', line.uid)} /></Pressable>}
+              <Text style={[s.text, { flexShrink: 1 }]}><Name rank={line.rank} style={s.name}>{`${RANK[line.rank || '']?.icon || ''}${line.name}  `}</Name>{line.text}</Text>
             </View>
             </Reveal>
           ))}
         </ScrollView>
         {emoji && <View style={s.panel}><Text style={s.active}>Emojis</Text><Text style={s.dim}>Coming soon</Text></View>}
+        {who !== '' && <ProfileCard key={who} uid={who} photo={picture('avatar', who)} load={() => api(`/api/profile/${who}`, token)} close={() => setWho('')} makeOfficial={(remove) => api('/api/official', token, 'POST', { uid: who, remove })} />}
+        <Arena pk={pk} ask={ask} note={note} start={(no) => call('pk', { no }).then((r) => setNote(r.wait || '')).catch(fail)} accept={() => call('pkaccept').then(() => setAsk('')).catch(fail)} end={() => call('pkend').catch(() => {})} />
+        <LuckyBag bag={bag} banner={banner} go={onGo} grab={() => call('grab').catch(fail)} send={(amount) => call('bag', { amount }).catch(fail)} />
+        {gifts && <GiftPanel people={people} send={(gift, to, n) => call('gift', { gift, to, n }).catch(fail)} />}
         <View style={s.bar}>
           <View style={{ flex: 1 }}><Field placeholder="Say something" value={text} onChangeText={setText} onSubmitEditing={say} /></View>
           {['😊', muted ? '🔇' : '🎙', '🎮', '🎁'].map((icon, i) => (
-            <Pressable key={i} style={({ pressed }) => [s.orb, pressed && { transform: [{ scale: 0.88 }] }]} onPress={[() => setEmoji(!emoji), mute, soon, soon][i]}><Text style={s.icon}>{icon}</Text></Pressable>
+            <Pressable key={i} style={({ pressed }) => [s.orb, pressed && { transform: [{ scale: 0.88 }] }]} onPress={[() => setEmoji(!emoji), mute, soon, () => setGifts(!gifts)][i]}><Text style={s.icon}>{icon}</Text></Pressable>
           ))}
         </View>
+        {queue[0] && <GiftFx key={queue[0].key} gift={queue[0].gift} done={() => setQueue((q) => q.slice(1))} />}
       </View>
       <Modal visible={!!edit} transparent animationType="slide" onRequestClose={() => setEdit(null)}>
         {edit && (
