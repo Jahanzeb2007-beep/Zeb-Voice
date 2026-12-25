@@ -1,0 +1,47 @@
+name: Features Test
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v6
+        with: { node-version: 22 }
+      - name: Gift price and shop rules
+        run: for f in gifts roles store; do rustc --test src/$f.rs -o /tmp/$f && /tmp/$f || exit 1; done
+      - name: Start a private local server (live data is not touched)
+        run: |
+          rustup target add wasm32-unknown-unknown
+          npx --yes wrangler@4 dev --port 8787 > server.log 2>&1 &
+          for i in $(seq 180); do curl -sf localhost:8787/api/clubs >/dev/null && exit 0; sleep 5; done
+          cat server.log; exit 1
+      - name: Check ID numbers, country lock and password rules
+        run: |
+          cat > test.mjs <<'X'
+          let failed = 0;
+          const check = (ok, name) => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}`); if (!ok) failed++; };
+          const call = async (path, token, method = 'GET', body) => {
+            const r = await fetch('http://localhost:8787' + path, { method, headers: { Authorization: `Bearer ${token}` }, body: body && JSON.stringify(body) });
+            return { status: r.status, data: await r.json().catch(() => ({})) };
+          };
+          const make = async (country) => {
+            const t = (await call('/api/register', '', 'POST', {})).data.token;
+            await call('/api/me', t, 'PUT', { username: 'Test', country });
+            return { t, code: (await call('/api/me', t)).data.code };
+          };
+          const a = await make('Pakistan'), b = await make('Pakistan'), c = await make('India');
+          check(a.code === 'PAK001' && b.code === 'PAK002', 'Pakistan IDs count up');
+          check(c.code === 'IND001', 'Other country has its own count');
+          check((await call('/api/me', a.t, 'PUT', { username: 'Test', country: 'India' })).status === 429, 'Country is locked for 30 days');
+          check((await call('/api/me', a.t, 'PUT', { username: 'New', country: 'Pakistan' })).status === 200, 'Profile edit still works');
+          check((await call('/api/password', a.t, 'POST', { password: '12345678' })).status === 401, 'Guest cannot set a password');
+          check((await call('/api/login', '', 'POST', { email: 'x@y.com', password: '12345678', create: true })).status === 401, 'No account is created by email');
+          check((await call('/api/selfie', a.t, 'POST', { image: 'x'.repeat(200) })).status === 401, 'Guest cannot send a selfie');
+          check((await call('/api/selfies', a.t)).status === 403, 'Only Officials see selfies');
+          check((await call('/api/official', a.t, 'POST', { uid: 'x' })).status === 403, 'Only the owner makes Officials');
+          check((await call('/api/invite', a.t, 'POST', { code: b.code, device: 'd1' })).status === 401, 'Guest cannot use an invite code');
+          process.exit(failed ? 1 : 0);
+          X
+          node test.mjs
