@@ -8,6 +8,7 @@ import { mediaDevices, MediaStream, RTCPeerConnection } from 'react-native-webrt
 import { Page, soon } from './screens';
 import { C } from './theme';
 import { ThemeBg, ThemeStore } from './Themes';
+import { Club, Clubs, RoomNumber, RoomSearch, RANK, rankStyle } from './Clubs';
 import { FireSeat } from './LuxeFx';
 import { Luxe, TopCards } from './LuxeCards';
 import { BOOST, levels, lowData, MIC } from './voice';
@@ -20,12 +21,12 @@ import { Avatar, FrameStore, Worn } from './FrameStore';
 
 const URL_ = 'https://zeb-voice.03440512068j.workers.dev';
 const BACKGROUNDS = [null, require('./assets/bg1.jpg'), require('./assets/bg2.jpg'), require('./assets/bg3.jpg')];
-const FLAGS: Record<string, string> = { Pakistan: '🇵🇰', India: '🇮🇳', Bangladesh: '🇧🇩', 'Saudi Arabia': '🇸🇦', UAE: '🇦🇪', UK: '🇬🇧', USA: '🇺🇸' };
-type Room = { id: string; name: string; owner: string; count: number; country?: string; background?: number; bg_until?: number; seats?: number };
-type Seat = { name: string; uid: string | null; sid: string | null } | null;
-type Member = { id: string; name: string; uid: string | null };
-type Profile = { uid?: string; username?: string; dob?: string; country?: string; bio?: string; family?: string };
-type Line = { key: number; name: string; uid: string | null; text: string };
+const FLAGS: Record<string, string> = { Pakistan: '🇵🇰', India: '🇮🇳', Bangladesh: '🇧🇩', 'Saudi Arabia': '🇸🇦', UAE: '🇦🇪', UK: '🇬🇧', USA: '🇺🇸', Nepal: '🇳🇵', China: '🇨🇳', Turkey: '🇹🇷', Malaysia: '🇲🇾', Indonesia: '🇮🇩', Bhutan: '🇧🇹' };
+type Room = { id: string; name: string; owner: string; count: number; country?: string; background?: number; bg_until?: number;  seats?: number };
+type Seat = { rank?: string; name: string; uid: string | null; sid: string | null } | null;
+type Member = { rank?: string; id: string; name: string; uid: string | null };
+type Profile = { rank?: string; uid?: string; username?: string; dob?: string; country?: string; bio?: string; family?: string };
+type Line = { rank?: string; key: number; name: string; uid: string | null; text: string };
 
 async function api(path: string, token: string, method = 'GET', body?: object) {
   const res = await fetch(URL_ + path, { method, headers: { Authorization: `Bearer ${token}` }, body: body && JSON.stringify(body) });
@@ -99,8 +100,14 @@ export default function App() {
     await api('/api/me', token, 'PUT', { ...me, photo });
     setMe(await api('/api/me', token)); setPhoto(undefined); setVersion(Date.now()); setTab('Profile');
   };
+  const openClub = (c: Club) => (me.username ? setRoom({ id: c.id, name: c.id === '786' ? 'Zeb Voice Official' : `${c.country} Customer Support`, owner: '', count: c.count, country: c.id === '786' ? 'Pakistan' : c.country, background: c.id === '786' ? 11 : 14 }) : setTab('Edit'));
   const myRoom = async () => {
     if (!me.username) return setTab('Edit');
+    const profile = await api('/api/me', token);
+    if (profile.rank === 'cs') {
+      const mine = (await api('/api/clubs', token) as Club[]).find((c) => c.country === profile.country);
+      if (mine) return openClub(mine);
+    }
     setRoom(await api('/api/rooms', token, 'POST', {}));
   };
 
@@ -117,6 +124,7 @@ export default function App() {
             <Pressable onPress={() => setTab('Search')}><Text style={s.icon}>🔍</Text></Pressable>
           </View>
           <TopCards open={setTab} />
+          {sub === 'Popular' && <Clubs request={(path) => api(path, token)} open={openClub} />}
           <View style={s.bar}>
             {['Recent', 'Following', 'Popular', 'Events'].map((n) => (
               <Pressable key={n} style={s.sub} onPress={() => setSub(n)}><Text style={sub === n ? s.active : s.dim}>{n}</Text></Pressable>
@@ -124,7 +132,7 @@ export default function App() {
           </View>
           {sub === 'Following' || sub === 'Events' ? <Page name={sub} /> : (
           <FlatList
-            data={sub === 'Popular' ? [...rooms].sort((x, y) => y.count - x.count) : rooms} numColumns={3} keyExtractor={(r) => r.id} refreshing={false} onRefresh={load}
+            data={(sub === 'Popular' ? [...rooms].sort((x, y) => y.count - x.count) : rooms).filter((r) => r.id.length > 3)} numColumns={3} keyExtractor={(r) => r.id} refreshing={false} onRefresh={load}
             ListEmptyComponent={<Text style={s.dim}>No rooms yet. Pull down to refresh.</Text>}
             renderItem={({ item }) => (
               <Luxe colors={['#4a1d63', '#2a1745', '#140b26']} style={s.tile} onPress={() => (me.username ? setRoom(item) : setTab('Edit'))}>
@@ -141,7 +149,7 @@ export default function App() {
         <ScrollView>
           <View style={s.header}>
             <Avatar source={picture('avatar', me.uid || '', version)} size={58} frame={worn} />
-            <Text style={[s.heading, { flex: 1 }]}>{me.username || 'Guest'}{me.family ? `  【${me.family}】` : ''}</Text>
+            <Text style={[s.heading, { flex: 1 }, rankStyle(me.rank)]}>{RANK[me.rank || '']?.icon}{me.username || 'Guest'}{me.family ? `  【${me.family}】` : ''}</Text>
             <Button title="Edit" onPress={() => setTab('Edit')} />
           </View>
           <Text selectable style={s.dim}>ID: {me.uid}</Text>
@@ -198,6 +206,8 @@ export default function App() {
           onBack={() => setTab('Profile')}
           needProfile={() => setTab('Edit')}
         />
+      ) : tab === 'Search' ? (
+        <RoomSearch request={(path) => api(path, token)} open={openClub} rooms={rooms} openRoom={(id) => { const r = rooms.find((x) => x.id === id); if (r) me.username ? setRoom(r) : setTab('Edit'); }} />
       ) : (
         <View style={{ flex: 1 }}>
           <Text style={s.heading}>{tab}</Text>
@@ -236,9 +246,9 @@ function RoomScreen({ room, token, owner, onExit }: { room: Room; token: string;
     const id = ++l.n; l.waiting[id] = [ok, no]; l.ws.send(JSON.stringify({ id, t, ...data }));
   });
   const newPc = () => new RTCPeerConnection({ iceServers: live.current.ice, bundlePolicy: 'max-bundle' }) as any;
-  const add = (name: string, uid: string | null, line: string) => {
+  const add = (name: string, uid: string | null, line: string, rank?: string) => {
     const key = ++live.current.key;
-    setLines((old) => [...old.slice(-49), { key, name, uid, text: line }]);
+    setLines((old) => [...old.slice(-49), { key, name, uid, text: line, rank }]);
   };
   const mutedRef = useRef(false);
   mutedRef.current = muted;
@@ -277,12 +287,12 @@ function RoomScreen({ room, token, owner, onExit }: { room: Room; token: string;
         const [ok, no] = l.waiting[m.id] || []; delete l.waiting[m.id];
         return m.error ? no?.(new Error(m.error)) : ok?.(m);
       }
-      if (m.t === 'chat') return add(m.name, null, m.text);
+      if (m.t === 'chat') return add(m.name, null, m.text, m.rank);
       if (m.t !== 'state') return;
       setSeats(m.seats); setPeople(m.people);
       if (m.room) setInfo(m.room);
       if (l.seat >= m.seats.length) stop();
-      for (const p of m.people as Member[]) if (!l.known.has(p.id)) { l.known.add(p.id); add(p.name, p.uid, 'entered the room'); }
+      for (const p of m.people as Member[]) if (!l.known.has(p.id)) { l.known.add(p.id); add(p.name, p.uid, 'entered the room', p.rank); }
       if (!l.inp) return;
       for (const seat of m.seats as Seat[]) {
         const sid = seat?.sid;
@@ -330,7 +340,7 @@ function RoomScreen({ room, token, owner, onExit }: { room: Room; token: string;
           <Image style={s.cover} source={picture('cover', info.id, version)} />
           <View style={{ flex: 1 }}>
             <Text style={s.bold} numberOfLines={1}>{FLAGS[info.country || ''] || '🌍'} {info.name}</Text>
-            <Text style={s.dim}>ID {info.id.slice(0, 6)}  👥 {people.length}</Text>
+            {info.id.length === 3 ? <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}><RoomNumber id={info.id} size={18} /><Text style={s.dim}>👥 {people.length}</Text></View> : <Text style={s.dim}>ID {info.id.slice(0, 6)}  👥 {people.length}</Text>}
           </View>
           {owner && <Button title="⚙️" onPress={() => setEdit({ ...info })} />}
           <Button title="⏻" onPress={onExit} />
@@ -342,7 +352,7 @@ function RoomScreen({ room, token, owner, onExit }: { room: Room; token: string;
               {seat?.uid && worn[seat.uid] ? <Avatar source={picture('avatar', seat.uid)} size={42} frame={worn[seat.uid]} /> : (
               <View style={s.circle}>{seat?.uid ? <Image style={s.avatar} source={picture('avatar', seat.uid)} /> : <Text style={s.heart}>{seat ? '🎙' : '♡'}</Text>}</View>)}
               </FireSeat>
-              <Text style={s.text} numberOfLines={1}>{seat?.name || `No. ${i + 1}`}</Text>
+              <Text style={[s.text, rankStyle(seat?.rank)]} numberOfLines={1}>{seat?.name || `No. ${i + 1}`}</Text>
             </Pressable>
           ))}
         </View>
@@ -351,7 +361,7 @@ function RoomScreen({ room, token, owner, onExit }: { room: Room; token: string;
             <Reveal key={line.key}>
             <View style={s.line}>
               {line.uid && <Image style={s.small} source={picture('avatar', line.uid)} />}
-              <Text style={[s.text, { flexShrink: 1 }]}><Text style={s.name}>{line.name}  </Text>{line.text}</Text>
+              <Text style={[s.text, { flexShrink: 1 }]}><Text style={[s.name, rankStyle(line.rank)]}>{RANK[line.rank || '']?.icon}{line.name}  </Text>{line.text}</Text>
             </View>
             </Reveal>
           ))}

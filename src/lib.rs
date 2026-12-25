@@ -61,6 +61,8 @@ struct Person {
     seat: Option<usize>,
     sid: Option<String>,
     live: bool,
+    #[serde(default)]
+    rank: String,
     since: u64,
     pull: Option<String>,
 }
@@ -94,12 +96,14 @@ impl DurableObject for Room {
         let room = cut(&query(&url, "room").unwrap_or_else(|| "lobby".into()), 30);
         let mut name = query(&url, "name").unwrap_or_default();
         let mut uid = None;
+        let mut rank = String::new();
         if let Some(token) = query(&url, "token") {
             let id = uid_of(&token);
             let mut res = directory(&self.env)?.fetch_with_str(&format!("https://dir/internal/user?uid={id}")).await?;
             let user = res.json::<Value>().await?;
             if let Some(username) = user["username"].as_str() {
                 name = match user["tag"].as_str() { Some(t) if !t.is_empty() => format!("{} 【{t}】", cut(username, 20)), _ => username.into() };
+                rank = user["rank"].as_str().unwrap_or("").to_string();
                 uid = Some(id);
             }
         }
@@ -109,7 +113,7 @@ impl DurableObject for Room {
         }
         let pair = WebSocketPair::new()?;
         self.state.accept_web_socket(&pair.server);
-        let me = Person { id: uuid::Uuid::new_v4().to_string(), name, room, uid, ..Default::default() };
+        let me = Person { id: uuid::Uuid::new_v4().to_string(), name, room, uid, rank, ..Default::default() };
         pair.server.serialize_attachment(&me)?;
         self.broadcast_state(None).await;
         Response::from_websocket(pair.client)
@@ -198,9 +202,9 @@ impl Room {
                 let _ = ws.serialize_attachment(&p);
             }
             if let Some(i) = p.seat {
-                seats[i] = json!({ "name": p.name, "uid": p.uid, "sid": if p.live { p.sid.clone() } else { None } });
+                seats[i] = json!({ "rank": p.rank, "name": p.name, "uid": p.uid, "sid": if p.live { p.sid.clone() } else { None } });
             }
-            members.push(json!({ "id": p.id, "name": p.name, "uid": p.uid }));
+            members.push(json!({ "rank": p.rank, "id": p.id, "name": p.name, "uid": p.uid }));
         }
         self.send(json!({ "t": "state", "seats": seats, "people": members, "count": people.len(), "room": info }), skip);
     }
@@ -253,7 +257,7 @@ impl Room {
             }
             "chat" => {
                 let text = cut(m["text"].as_str().unwrap_or(""), 200);
-                self.send(json!({ "t": "chat", "name": me.name, "text": text }), None);
+                self.send(json!({ "t": "chat", "rank": me.rank, "name": me.name, "text": text }), None);
             }
             "push" => {
                 let limit = seat_limit(&self.room_info(&me.room, self.people(None).len()).await);
@@ -326,6 +330,9 @@ impl Room {
 }
 
 // only ids matter for the directory; strip characters that would break the URL
+/// Ready-made rooms: number and country. 786 is the Official room, the rest are CS rooms.
+const CLUBS: [(&str, &str); 14] = [("786", "Official"), ("333", "Pakistan"), ("111", "India"), ("222", "Nepal"), ("444", "Bangladesh"), ("555", "Saudi Arabia"), ("666", "UAE"), ("777", "UK"), ("888", "USA"), ("999", "China"), ("121", "Turkey"), ("131", "Malaysia"), ("141", "Indonesia"), ("151", "Bhutan")];
+
 fn uuid_safe(room: &str) -> String {
     room.chars().filter(|c| c.is_ascii_alphanumeric()).collect()
 }
@@ -451,6 +458,13 @@ impl Directory {
         list
     }
 
+    // Decides the colour of the user's name.
+    async fn rank(&self, uid: &str) -> &'static str {
+        if self.role(uid).await == roles::OFFICIAL { return "official"; }
+        let badges = self.badges(uid).await;
+        if badges.iter().any(|b| b == "cs") { "cs" } else if badges.iter().any(|b| b == "manager") { "manager" } else { "" }
+    }
+
     async fn has_frame(&self, uid: &str, inv: &Inventory, id: &str) -> bool {
         store::owns(id, inv.owned.get(id).copied(), self.svip(uid).await, Date::now().as_millis())
             || self.badges(uid).await.iter().any(|b| b == id)
@@ -483,7 +497,7 @@ impl DurableObject for Directory {
             let uid = query(&url, "uid").unwrap_or_default();
             let name = self.load::<Profile>(format!("user:{uid}")).await.map(|p| p.username);
             let tag = self.family_home(&uid).await.map(|f| f.tag).unwrap_or_default();
-            return Response::from_json(&json!({ "username": name, "tag": tag }));
+            return Response::from_json(&json!({ "username": name, "tag": tag, "rank": self.rank(&uid).await }));
         }
         if path == "/internal/mic" {
             let key = format!("mic:{}:{}", query(&url, "uid").unwrap_or_default(), family::today());
@@ -495,7 +509,19 @@ impl DurableObject for Directory {
         if path == "/internal/count" {
             let key = format!("room:{}", query(&url, "room").unwrap_or_default());
             let mut found = None;
-            if let Some(mut room) = self.load::<RoomInfo>(key.clone()).await {
+            let mut stored = self.load::<RoomInfo>(key.clone()).await;
+            if let Some(&(id, country)) = CLUBS.iter().find(|c| key == format!("room:{}", c.0)) {
+                // Fixed name and background: theme t8 for Official, t11 for every CS room.
+                let official = id == "786";
+                let mut room = stored.unwrap_or_default();
+                room.id = id.into();
+                room.name = if official { "Zeb Voice Official".into() } else { format!("{country} Customer Support") };
+                room.owner = if official { "Official".into() } else { "CS".into() };
+                room.country = if official { "Pakistan".into() } else { country.into() };
+                (room.seats, room.background, room.bg_until) = (8, if official { 11 } else { 14 }, 0);
+                stored = Some(room);
+            }
+            if let Some(mut room) = stored {
                 if room.seats == 0 {
                     room.seats = 8;
                 }
@@ -542,6 +568,23 @@ impl DurableObject for Directory {
         if path == "/api/register" && method == Method::Post {
             return Response::from_json(&json!({ "token": uuid::Uuid::new_v4().to_string() }));
         }
+        if path == "/api/clubs" && method == Method::Get {
+            // A CS room is open once someone from that country has the CS role.
+            let map = self.state.storage().list_with_options(ListOptions::new().prefix("staff:cs:")).await?;
+            let mut open = vec!["Official".to_string()];
+            for key in map.keys() {
+                if let Some(k) = key?.as_string() {
+                    let id = k.trim_start_matches("staff:cs:").to_string();
+                    if let Some(p) = self.load::<Profile>(format!("user:{id}")).await { open.push(p.country); }
+                }
+            }
+            let mut clubs = Vec::new();
+            for (id, country) in CLUBS {
+                let count = self.load::<RoomInfo>(format!("room:{id}")).await.map_or(0.0, |r| r.count);
+                clubs.push(json!({ "id": id, "country": country, "active": open.iter().any(|c| c == country), "count": count }));
+            }
+            return Response::from_json(&clubs);
+        }
         if path == "/api/rooms" && method == Method::Get {
             let map = self.state.storage().list_with_options(ListOptions::new().prefix("room:")).await?;
             let mut rooms = Vec::new();
@@ -566,7 +609,7 @@ impl DurableObject for Directory {
         let old = self.load::<Profile>(format!("user:{uid}")).await;
         if path == "/api/me" && method == Method::Get {
             let p = old.unwrap_or_default();
-            return Response::from_json(&json!({ "uid": uid, "username": p.username, "dob": p.dob, "country": p.country, "bio": p.bio, "family": self.family_home(&uid).await.map(|f| if f.tag.is_empty() { f.name } else { f.tag }) }));
+            return Response::from_json(&json!({ "rank": self.rank(&uid).await, "uid": uid, "username": p.username, "dob": p.dob, "country": p.country, "bio": p.bio, "family": self.family_home(&uid).await.map(|f| if f.tag.is_empty() { f.name } else { f.tag }) }));
         }
         if path == "/api/families" && method == Method::Get {
             let map = self.state.storage().list_with_options(ListOptions::new().prefix("family:")).await?;
