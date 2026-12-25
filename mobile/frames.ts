@@ -1,8 +1,22 @@
 // Prices must match src/store.rs (the server decides what is really charged).
 export const MONTH_PRICE = 90000;
 export const LIFE_PRICE = 150000;
-export type FrameItem = { id: string; name: string; hole: number; cx: number; cy: number; week?: number; svip?: number; image: number };
+export type FrameItem = { id: string; name: string; hole: number; cx: number; cy: number; week?: number; svip?: number; lock?: string; image: number };
 export const FRAMES: FrameItem[] = [
+  { id: 'vip1', name: 'VIP 1', hole: 0.302, cx: 0.498, cy: 0.490, lock: 'Jab aapka VIP 1 open hoga', image: require('./assets/frames/vip1.webp') },
+  { id: 'vip2', name: 'VIP 2', hole: 0.299, cx: 0.498, cy: 0.494, lock: 'Jab aapka VIP 2 open hoga', image: require('./assets/frames/vip2.webp') },
+  { id: 'vip3', name: 'VIP 3', hole: 0.296, cx: 0.498, cy: 0.499, lock: 'Jab aapka VIP 3 open hoga', image: require('./assets/frames/vip3.webp') },
+  { id: 'vip4', name: 'VIP 4', hole: 0.235, cx: 0.498, cy: 0.498, lock: 'Jab aapka VIP 4 open hoga', image: require('./assets/frames/vip4.webp') },
+  { id: 'vip5', name: 'VIP 5', hole: 0.288, cx: 0.499, cy: 0.501, lock: 'Jab aapka VIP 5 open hoga', image: require('./assets/frames/vip5.webp') },
+  { id: 'vip6', name: 'VIP 6', hole: 0.293, cx: 0.499, cy: 0.498, lock: 'Jab aapka VIP 6 open hoga', image: require('./assets/frames/vip6.webp') },
+  { id: 'vip7', name: 'VIP 7', hole: 0.283, cx: 0.499, cy: 0.509, lock: 'Jab aapka VIP 7 open hoga', image: require('./assets/frames/vip7.webp') },
+  { id: 'host', name: 'Host', hole: 0.258, cx: 0.499, cy: 0.494, lock: 'Jab aap Host banenge', image: require('./assets/frames/host.webp') },
+  { id: 'agency', name: 'Agency', hole: 0.265, cx: 0.498, cy: 0.524, lock: 'Jab aap Agency lenge (Agent banenge)', image: require('./assets/frames/agency.webp') },
+  { id: 'bdadmin', name: 'BD Admin', hole: 0.205, cx: 0.498, cy: 0.490, lock: 'Jab aap BD Admin banenge', image: require('./assets/frames/bdadmin.webp') },
+  { id: 'manager', name: 'Manager', hole: 0.204, cx: 0.498, cy: 0.493, lock: 'Jab aap Manager banenge', image: require('./assets/frames/manager.webp') },
+  { id: 'cs', name: 'CS', hole: 0.275, cx: 0.497, cy: 0.481, lock: 'Jab aap CS team mein shamil honge', image: require('./assets/frames/cs.webp') },
+  { id: 'coinseller', name: 'Coin Seller', hole: 0.192, cx: 0.499, cy: 0.478, lock: 'Jab aap Coin Seller banenge', image: require('./assets/frames/coinseller.webp') },
+  { id: 'official', name: 'Official', hole: 0.211, cx: 0.499, cy: 0.452, lock: 'Sirf Zeb Voice Official ke liye', image: require('./assets/frames/official.webp') },
   { id: 'malaysia', name: 'Malaysia', hole: 0.230, cx: 0.505, cy: 0.533, week: 14000, image: require('./assets/frames/malaysia.webp') },
   { id: 'indonesia1', name: 'Indonesia 1', hole: 0.246, cx: 0.501, cy: 0.501, week: 12000, image: require('./assets/frames/indonesia1.webp') },
   { id: 'indonesia2', name: 'Indonesia 2', hole: 0.237, cx: 0.501, cy: 0.524, week: 13000, image: require('./assets/frames/indonesia2.webp') },

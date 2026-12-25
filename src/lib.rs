@@ -442,8 +442,18 @@ impl Directory {
         self.load(format!("svip:{uid}")).await.unwrap_or(0)
     }
 
+    // Badge frames the user holds now: given ones, plus what their role brings.
+    async fn badges(&self, uid: &str) -> Vec<String> {
+        let mut list: Vec<String> = self.load(format!("badge:{uid}")).await.unwrap_or_default();
+        let role = self.role(uid).await;
+        if role == roles::OFFICIAL { list.push("official".into()); }
+        if role == roles::SELLER || role == roles::OFFICIAL_SELLER { list.push("coinseller".into()); }
+        list
+    }
+
     async fn has_frame(&self, uid: &str, inv: &Inventory, id: &str) -> bool {
         store::owns(id, inv.owned.get(id).copied(), self.svip(uid).await, Date::now().as_millis())
+            || self.badges(uid).await.iter().any(|b| b == id)
     }
 
     async fn store_view(&self, uid: &str) -> Result<Response> {
@@ -453,6 +463,7 @@ impl Directory {
         for id in ["svip1", "svip2", "svip3"] {
             if store::owns(id, None, svip, now) { inv.owned.insert(id.into(), 0); }
         }
+        for id in self.badges(uid).await { inv.owned.insert(id, 0); }
         let worn = if inv.owned.contains_key(&inv.worn) { inv.worn } else { String::new() };
         let coins = self.coins(uid).await;
         Response::from_json(&json!({ "coins": coins, "owned": inv.owned, "worn": worn }))

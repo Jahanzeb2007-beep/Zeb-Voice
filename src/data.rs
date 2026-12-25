@@ -67,7 +67,16 @@ impl Directory {
     async fn data_view(&self, uid: &str) -> Result<Response> {
         let role = self.role(uid).await;
         let sellers = if role == roles::OFFICIAL { self.sellers().await? } else { Vec::new() };
-        Response::from_json(&json!({ "role": role, "coins": self.coins(uid).await, "sellers": sellers, "log": self.log(uid).await }))
+        let mut staff: Vec<Seller> = Vec::new();
+        if role == roles::OFFICIAL {
+            let map = self.state.storage().list_with_options(ListOptions::new().prefix("staff:")).await?;
+            for key in map.keys() {
+                if let Some(k) = key?.as_string() {
+                    if let Some(x) = self.load::<Seller>(k).await { staff.push(x); }
+                }
+            }
+        }
+        Response::from_json(&json!({ "staff": staff, "role": role, "coins": self.coins(uid).await, "sellers": sellers, "log": self.log(uid).await }))
     }
 
     pub(crate) async fn data(&self, uid: &str, path: &str, body: &Value) -> Result<Response> {
@@ -80,6 +89,34 @@ impl Directory {
         let amount = body["coins"].as_u64().unwrap_or(0);
         if path == "/api/data/send" {
             if let Err(e) = self.send(uid, &target, amount).await { return fail(e, 400); }
+        } else if path == "/api/data/staff" {
+            if role != roles::OFFICIAL { return fail("Only the Official can do this", 403); }
+            let job = field("role", 20);
+            if !["agency", "manager", "bdadmin", "host", "cs"].contains(&job.as_str()) { return fail("Choose the role", 400); }
+            let key = format!("staff:{job}:{target}");
+            let mut list: Vec<String> = self.load(format!("badge:{target}")).await.unwrap_or_default();
+            list.retain(|b| b != &job);
+            if body["remove"].as_bool() == Some(true) {
+                self.state.storage().delete(&key).await?;
+            } else {
+                let digits = |k: &str| body[k].as_str().unwrap_or("").chars().filter(char::is_ascii_digit).collect::<String>();
+                let person = Seller { uid: target.clone(), name: field("name", 30), whatsapp: digits("whatsapp"), cnic: digits("cnic"), role: job.clone() };
+                if self.load::<Profile>(format!("user:{target}")).await.is_none() { return fail("No user has this ID. They must save their profile first", 400); }
+                if person.name.is_empty() { return fail("Enter the name", 400); }
+                if !(10..=15).contains(&person.whatsapp.len()) { return fail("WhatsApp number with country code, e.g. 92300...", 400); }
+                if person.cnic.len() != 13 { return fail("CNIC must be 13 digits", 400); }
+                self.write(key, &person).await?;
+                list.push(job);
+            }
+            self.write(format!("badge:{target}"), &list).await?;
+        } else if path == "/api/data/badge" {
+            if role != roles::OFFICIAL { return fail("Only the Official can do this", 403); }
+            let badge = field("badge", 12);
+            if !crate::store::BADGES.contains(&badge.as_str()) { return fail("Choose a frame", 400); }
+            if self.load::<Profile>(format!("user:{target}")).await.is_none() { return fail("No user has this ID", 400); }
+            let mut list: Vec<String> = self.load(format!("badge:{target}")).await.unwrap_or_default();
+            if body["remove"].as_bool() == Some(true) { list.retain(|b| b != &badge); } else if !list.contains(&badge) { list.push(badge); }
+            self.write(format!("badge:{target}"), &list).await?;
         } else if path == "/api/data/seller" || path == "/api/data/remove" {
             if role != roles::OFFICIAL { return fail("Only the Official can do this", 403); }
             if path == "/api/data/remove" {

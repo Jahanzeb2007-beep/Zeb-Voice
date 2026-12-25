@@ -10,6 +10,7 @@ export type Worn = Record<string, string>;
 type Store = { coins: number; owned: Record<string, number>; worn: string };
 
 const COLORS: Record<string, string> = {
+  vip1: '#4fc3f7', vip2: '#4fc3f7', vip3: '#4fc3f7', vip4: '#4fc3f7', vip5: '#4fc3f7', vip6: '#4fc3f7', vip7: '#ffd23f', host: '#5ff0d0', agency: '#c07bff', bdadmin: '#59b8ff', manager: '#3dffa0', cs: '#ff4d6d', coinseller: '#ffb300', official: '#ffe27a',
   malaysia: '#ffd23f', indonesia1: '#ff5252', indonesia2: '#ff7043', indonesia3: '#ffca28', turkey: '#ff3b3b', uk: '#5c8dff', usa: '#4fc3f7', china: '#ffb300',
   saudi: '#4dff88', bhutan: '#ff9800', nepal: '#ff4d6d', india: '#ff9933', pakistan: '#3dffa0', svip1: '#7c8bff', svip2: '#d46bff', svip3: '#b388ff',
 };
@@ -47,7 +48,7 @@ export function FrameStore({ mine, photo, request }: { mine: boolean; photo: Ima
   const list = mine ? FRAMES.filter((f) => f.id in store.owned) : FRAMES;
   const shown = pick || list.find((f) => f.id === store.worn) || list[0];
   const owned = !!shown && shown.id in store.owned;
-  const locked = (f: FrameItem) => Alert.alert(`SVIP ${f.svip}`, `Jab aapka SVIP ${f.svip} open hoga to yeh frame aap ko automatically mil jayega.`);
+  const locked = (f: FrameItem) => Alert.alert(f.name, `${f.lock || `Jab aapka SVIP ${f.svip} open hoga`} to yeh frame aap ke Backpack mein aa jayega. Wahan se Use dabayein.`);
   const price = plan === '7' ? shown?.week : plan === '30' ? MONTH_PRICE : LIFE_PRICE;
   const until = shown ? store.owned[shown.id] : 0;
 
@@ -60,10 +61,10 @@ export function FrameStore({ mine, photo, request }: { mine: boolean; photo: Ima
         data={list} numColumns={3} keyExtractor={(f) => f.id} extraData={[store, shown]}
         ListEmptyComponent={<Text style={s.text}>Abhi koi frame nahi.</Text>}
         renderItem={({ item }) => (
-          <Pressable style={[s.tile, shown?.id === item.id && s.chosen]} onPress={() => { setPick(item); const shut = !!item.svip && !(item.id in store.owned); beep(shut ? 'locked' : 'select'); if (shut) locked(item); }}>
+          <Pressable style={[s.tile, shown?.id === item.id && s.chosen]} onPress={() => { setPick(item); const shut = !!(item.svip || item.lock) && !(item.id in store.owned); beep(shut ? 'locked' : 'select'); if (shut) locked(item); }}>
             <Animated source={item.image} style={s.art} autoplay={shown?.id === item.id} />
             <Text style={s.text}>{item.name}</Text>
-            <Text style={s.gold}>{item.id === store.worn ? '✓ Laga hua' : item.id in store.owned ? 'Aapka' : item.svip ? `🔒 SVIP ${item.svip} only` : `🪙 ${item.week!.toLocaleString()}`}</Text>
+            <Text style={s.gold}>{item.id === store.worn ? '✓ Laga hua' : item.id in store.owned ? 'Aapka' : item.svip ? `🔒 SVIP ${item.svip} only` : item.lock ? '🔒 Info' : `🪙 ${item.week!.toLocaleString()}`}</Text>
           </Pressable>
         )}
       />
@@ -80,7 +81,7 @@ export function FrameStore({ mine, photo, request }: { mine: boolean; photo: Ima
           <View style={s.row}>
             {owned && <Pressable disabled={busy} style={s.button} onPress={() => run('/api/store/use', { id: store.worn === shown.id ? '' : shown.id })}><Text style={s.text}>{store.worn === shown.id ? 'Utaarein' : 'Use'}</Text></Pressable>}
             {!!shown.week && until !== 0 && <Pressable disabled={busy} style={s.button} onPress={() => run('/api/store/buy', { id: shown.id, plan })}><Text style={s.text}>Buy 🪙 {price?.toLocaleString()}</Text></Pressable>}
-            {!!shown.svip && !owned && <Pressable style={s.button} onPress={() => locked(shown)}><Text style={s.text}>🔒 SVIP {shown.svip}</Text></Pressable>}
+            {!!(shown.svip || shown.lock) && !owned && <Pressable style={s.button} onPress={() => locked(shown)}><Text style={s.text}>🔒 Kab milega?</Text></Pressable>}
           </View>
         </View>
       )}

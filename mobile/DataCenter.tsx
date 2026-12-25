@@ -4,9 +4,10 @@ import { Pressable } from './Motion';
 import { C } from './theme';
 
 type Seller = { uid: string; name: string; whatsapp: string; cnic: string; role: string };
-type Data = { role: string; coins: number; sellers: Seller[]; log: { at: number; coins: number; name: string; sent: boolean }[] };
+type Data = { role: string; coins: number; sellers: Seller[]; staff?: { uid: string; name: string; whatsapp: string; cnic: string; role: string }[]; log: { at: number; coins: number; name: string; sent: boolean }[] };
 
-const TITLES: Record<string, string> = { official: 'Official', official_seller: 'Official Coin Seller', seller: 'Coin Seller' };
+const TITLES: Record<string, string> = { official: 'Official', official_seller: 'Official Coin Seller', seller: 'Coin Seller', agency: 'Agency', manager: 'Manager', bdadmin: 'BD Admin', host: 'Host', cs: 'CS' };
+const JOBS = ['agency', 'manager', 'bdadmin', 'host', 'cs'];
 const num = (n: number) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 const digits = (v: string) => v.replace(/\D/g, '');
 
@@ -15,6 +16,8 @@ function Field(p: React.ComponentProps<typeof TextInput>) {
 }
 
 export function DataCenter({ request }: { request: (path: string, method?: string, body?: object) => Promise<any> }) {
+  const [who, setWho] = useState('');
+  const [badge, setBadge] = useState('vip1');
   const [data, setData] = useState<Data>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -50,24 +53,45 @@ export function DataCenter({ request }: { request: (path: string, method?: strin
 
       {official && (
         <View style={s.card}>
-          <Text style={s.gold}>Coin seller add karein</Text>
-          <View style={s.row}>
-            {['official_seller', 'seller'].map((r) => (
-              <Pressable key={r} style={[s.chip, form.role === r && s.on]} onPress={() => setForm({ ...form, role: r })}><Text style={s.text}>{TITLES[r]}</Text></Pressable>
+          <Text style={s.gold}>Seller ya role banayein</Text>
+          <View style={[s.row, { flexWrap: 'wrap' }]}>
+            {['official_seller', 'seller', ...JOBS].map((r) => (
+              <Pressable key={r} style={[s.chip, { flex: 0 }, form.role === r && s.on]} onPress={() => setForm({ ...form, role: r })}><Text style={s.text}>{TITLES[r]}</Text></Pressable>
             ))}
           </View>
-          <Field placeholder="Seller ID (UID)" value={form.uid} onChangeText={(uid) => setForm({ ...form, uid: uid.trim() })} />
+          <Field placeholder="User ID (UID)" value={form.uid} onChangeText={(uid) => setForm({ ...form, uid: uid.trim() })} />
           <Field placeholder="Naam" autoCapitalize="words" value={form.name} onChangeText={(name) => setForm({ ...form, name })} />
           <Field placeholder="WhatsApp (92300...)" keyboardType="phone-pad" value={form.whatsapp} onChangeText={(whatsapp) => setForm({ ...form, whatsapp })} />
           <Field placeholder="CNIC (13 digits)" keyboardType="number-pad" value={form.cnic} onChangeText={(cnic) => setForm({ ...form, cnic })} />
           {form.role === 'seller' && <Field placeholder="Kitne coins dene hain" keyboardType="number-pad" value={form.coins} onChangeText={(v) => setForm({ ...form, coins: digits(v) })} />}
           {form.role === 'seller' && !!form.coins && <Text style={s.dim}>{num(Number(form.coins))} coins</Text>}
-          <Pressable disabled={busy} style={s.button} onPress={() => confirm(`${form.name} ko ${TITLES[form.role]} banayein?`, () => post('/api/data/seller', { ...form, coins: form.role === 'seller' ? Number(form.coins) : 0 }, () => setForm({ ...form, uid: '', name: '', whatsapp: '', cnic: '', coins: '' })))}>
+          <Pressable disabled={busy} style={s.button} onPress={() => confirm(`${form.name} ko ${TITLES[form.role]} banayein?`, () => post(JOBS.includes(form.role) ? '/api/data/staff' : '/api/data/seller', { ...form, coins: form.role === 'seller' ? Number(form.coins) : 0 }, () => setForm({ ...form, uid: '', name: '', whatsapp: '', cnic: '', coins: '' })))}>
             <Text style={s.text}>Save</Text>
           </Pressable>
         </View>
       )}
 
+      {data.role === 'official' && (
+        <View style={s.card}>
+          <Text style={s.gold}>VIP frame dein / wapas lein</Text>
+          <TextInput style={s.input} placeholder="User ID" placeholderTextColor={C.dim} value={who} onChangeText={setWho} autoCapitalize="none" />
+          <View style={[s.row, { flexWrap: 'wrap' }]}>
+            {['vip1', 'vip2', 'vip3', 'vip4', 'vip5', 'vip6', 'vip7'].map((b) => (
+              <Pressable key={b} style={[s.chip, { flex: 0 }, badge === b && s.on]} onPress={() => setBadge(b)}><Text style={s.text}>{b}</Text></Pressable>
+            ))}
+          </View>
+          {[false, true].map((remove) => (
+            <Pressable key={String(remove)} disabled={busy} style={s.button} onPress={() => confirm(`${badge} frame ${remove ? 'wapas lein' : 'dein'}?`, () => post('/api/data/badge', { uid: who.trim(), badge, remove }, () => setWho('')))}><Text style={s.text}>{remove ? 'Wapas lein' : 'Frame dein'}</Text></Pressable>
+          ))}
+        </View>
+      )}
+      {data.staff?.map((x) => (
+        <View key={x.role + x.uid} style={s.card}>
+          <Text style={s.text}>{x.name} • {TITLES[x.role]}</Text>
+          <Text style={s.dim}>{x.whatsapp}  |  CNIC {x.cnic}{'\n'}{x.uid}</Text>
+          <Pressable onPress={() => confirm(`${x.name} se ${TITLES[x.role]} role wapas lein?`, () => post('/api/data/staff', { uid: x.uid, role: x.role, remove: true }, () => {}))}><Text style={s.gold}>Remove</Text></Pressable>
+        </View>
+      ))}
       {data.sellers.map((x) => (
         <Pressable key={x.uid} style={s.card} onPress={() => { setForm({ ...x, coins: '' }); setTo(x.uid); }}>
           <Text style={s.text}>{x.name} • {TITLES[x.role]}</Text>
