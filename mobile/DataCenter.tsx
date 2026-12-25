@@ -1,0 +1,93 @@
+import { useEffect, useState } from 'react';
+import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { C } from './theme';
+
+type Seller = { uid: string; name: string; whatsapp: string; cnic: string; role: string };
+type Data = { role: string; coins: number; sellers: Seller[]; log: { at: number; coins: number; name: string; sent: boolean }[] };
+
+const TITLES: Record<string, string> = { official: 'Official', official_seller: 'Official Coin Seller', seller: 'Coin Seller' };
+const num = (n: number) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+const digits = (v: string) => v.replace(/\D/g, '');
+
+function Field(p: React.ComponentProps<typeof TextInput>) {
+  return <TextInput style={s.input} placeholderTextColor={C.dim} autoCapitalize="none" {...p} />;
+}
+
+export function DataCenter({ request }: { request: (path: string, method?: string, body?: object) => Promise<any> }) {
+  const [data, setData] = useState<Data>();
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [form, setForm] = useState({ uid: '', name: '', whatsapp: '', cnic: '', role: 'seller', coins: '' });
+  const [to, setTo] = useState('');
+  const [amount, setAmount] = useState('');
+  useEffect(() => { request('/api/data', 'POST', {}).then(setData).catch((e) => setError(e.message)); }, []);
+
+  const post = (path: string, body: object, done: () => void) => {
+    setBusy(true);
+    request(path, 'POST', body).then((d) => { setData(d); done(); Alert.alert('Done', 'Ho gaya ✅'); }).catch((e) => Alert.alert('Problem', e.message)).finally(() => setBusy(false));
+  };
+  const confirm = (message: string, yes: () => void) => Alert.alert('Confirm', message, [{ text: 'Nahi' }, { text: 'Haan', onPress: yes }]);
+
+  if (!data) return <Text style={s.dim}>{error || 'Loading…'}</Text>;
+  const official = data.role === 'official';
+  return (
+    <ScrollView keyboardShouldPersistTaps="handled">
+      <View style={s.card}>
+        <Text style={s.gold}>{TITLES[data.role]}</Text>
+        <Text style={s.big}>🪙 {data.role === 'seller' ? num(data.coins) : 'Unlimited'}</Text>
+      </View>
+
+      <View style={s.card}>
+        <Text style={s.gold}>Coins bhejein</Text>
+        <Field placeholder="User ID (UID)" value={to} onChangeText={setTo} />
+        <Field placeholder="Kitne coins" keyboardType="number-pad" value={amount} onChangeText={(v) => setAmount(digits(v))} />
+        {!!amount && <Text style={s.dim}>{num(Number(amount))} coins</Text>}
+        <Pressable disabled={busy} style={s.button} onPress={() => confirm(`${num(Number(amount))} coins\nID: ${to.trim()}\nbhej dein?`, () => post('/api/data/send', { uid: to.trim(), coins: Number(amount) }, () => setAmount('')))}>
+          <Text style={s.text}>Send</Text>
+        </Pressable>
+      </View>
+
+      {official && (
+        <View style={s.card}>
+          <Text style={s.gold}>Coin seller add karein</Text>
+          <View style={s.row}>
+            {['official_seller', 'seller'].map((r) => (
+              <Pressable key={r} style={[s.chip, form.role === r && s.on]} onPress={() => setForm({ ...form, role: r })}><Text style={s.text}>{TITLES[r]}</Text></Pressable>
+            ))}
+          </View>
+          <Field placeholder="Seller ID (UID)" value={form.uid} onChangeText={(uid) => setForm({ ...form, uid: uid.trim() })} />
+          <Field placeholder="Naam" autoCapitalize="words" value={form.name} onChangeText={(name) => setForm({ ...form, name })} />
+          <Field placeholder="WhatsApp (92300...)" keyboardType="phone-pad" value={form.whatsapp} onChangeText={(whatsapp) => setForm({ ...form, whatsapp })} />
+          <Field placeholder="CNIC (13 digits)" keyboardType="number-pad" value={form.cnic} onChangeText={(cnic) => setForm({ ...form, cnic })} />
+          {form.role === 'seller' && <Field placeholder="Kitne coins dene hain" keyboardType="number-pad" value={form.coins} onChangeText={(v) => setForm({ ...form, coins: digits(v) })} />}
+          {form.role === 'seller' && !!form.coins && <Text style={s.dim}>{num(Number(form.coins))} coins</Text>}
+          <Pressable disabled={busy} style={s.button} onPress={() => confirm(`${form.name} ko ${TITLES[form.role]} banayein?`, () => post('/api/data/seller', { ...form, coins: form.role === 'seller' ? Number(form.coins) : 0 }, () => setForm({ ...form, uid: '', name: '', whatsapp: '', cnic: '', coins: '' })))}>
+            <Text style={s.text}>Save</Text>
+          </Pressable>
+        </View>
+      )}
+
+      {data.sellers.map((x) => (
+        <Pressable key={x.uid} style={s.card} onPress={() => { setForm({ ...x, coins: '' }); setTo(x.uid); }}>
+          <Text style={s.text}>{x.name} • {TITLES[x.role]}</Text>
+          <Text style={s.dim}>{x.whatsapp}  |  CNIC {x.cnic}{'\n'}{x.uid}</Text>
+          <Pressable onPress={() => confirm(`${x.name} ko seller list se hata dein?`, () => post('/api/data/remove', { uid: x.uid }, () => {}))}><Text style={s.gold}>Remove</Text></Pressable>
+        </Pressable>
+      ))}
+
+      {data.log.map((l) => (
+        <Text key={`${l.at}${l.sent}`} style={s.dim}>{new Date(l.at).toLocaleString()} — {l.sent ? 'Bheje' : 'Mile'} {num(l.coins)} ({l.name})</Text>
+      ))}
+    </ScrollView>
+  );
+}
+
+const s = StyleSheet.create({
+  text: { color: '#fff', fontWeight: '700', textAlign: 'center' }, dim: { color: C.dim, marginTop: 4 }, gold: { color: C.gold, fontWeight: '800', marginTop: 4 },
+  big: { color: '#fff', fontSize: 24, fontWeight: '800' },
+  card: { backgroundColor: C.card, borderRadius: 18, padding: 14, marginBottom: 10 },
+  input: { backgroundColor: '#04231a', color: '#fff', borderRadius: 14, paddingHorizontal: 14, paddingVertical: 10, marginTop: 8 },
+  button: { backgroundColor: C.green, borderRadius: 20, padding: 12, marginTop: 10 },
+  row: { flexDirection: 'row', gap: 8, marginTop: 8 },
+  chip: { flex: 1, borderWidth: 1, borderColor: C.gold, borderRadius: 16, padding: 10 }, on: { backgroundColor: C.green },
+});

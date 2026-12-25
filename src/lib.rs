@@ -10,10 +10,14 @@ const SEATS: usize = 12; // web page and unlisted rooms
 const MAX_PEOPLE: usize = 100;
 mod family;
 mod store;
+mod recharge;
+mod roles;
+mod data;
+// Free daily exchange rates (the app shows the credit they ask for).
+const RATES: &str = "https://open.er-api.com/v6/latest/USD";
 const FAMILY_COST: u64 = 100_000;
-// TESTING ONLY: every account has endless coins. BEFORE LAUNCH set this to false and START_COINS to 0.
-const UNLIMITED_COINS: bool = true;
-const START_COINS: u64 = if UNLIMITED_COINS { 999_999_999 } else { 0 };
+// New accounts start empty and get coins from coin sellers.
+const START_COINS: u64 = 0;
 
 fn directory(env: &Env) -> Result<Stub> {
     env.durable_object("DIR")?.id_from_name("main")?.get_stub()
@@ -374,6 +378,7 @@ struct Family {
 // REST API: profiles, photos and the public room list
 #[durable_object]
 pub struct Directory {
+    env: Env,
     state: State,
 }
 
@@ -399,14 +404,34 @@ impl Directory {
         self.load(format!("inv:{uid}")).await.unwrap_or_default()
     }
 
+    // Rates are saved and fetched again after one hour. If the rate site is down the last ones are used.
+    async fn rates(&self) -> (Value, u64) {
+        let now = Date::now().as_millis();
+        let (old, at) = self.load::<(Value, u64)>("rates".into()).await.unwrap_or_default();
+        if now.saturating_sub(at) < 3_600_000 {
+            return (old, at);
+        }
+        if let Ok(url) = Url::parse(RATES) {
+            if let Ok(mut res) = Fetch::Url(url).send().await {
+                if let Ok(data) = res.json::<Value>().await {
+                    if data["result"] == "success" {
+                        let fresh = (data["rates"].clone(), now);
+                        self.write("rates".into(), &fresh).await.ok();
+                        return fresh;
+                    }
+                }
+            }
+        }
+        (old, at)
+    }
+
     async fn coins(&self, uid: &str) -> u64 {
-        if UNLIMITED_COINS { return START_COINS; }
+        if roles::endless(&self.role(uid).await) { return roles::ENDLESS; }
         self.load(format!("coins:{uid}")).await.unwrap_or(START_COINS)
     }
 
-    // Nothing is saved while testing, so nobody keeps test money after launch.
     async fn set_coins(&self, uid: &str, left: u64) -> Result<()> {
-        if UNLIMITED_COINS { return Ok(()); }
+        if roles::endless(&self.role(uid).await) { return Ok(()); }
         self.write(format!("coins:{uid}"), &left).await
     }
 
@@ -433,8 +458,8 @@ impl Directory {
 }
 
 impl DurableObject for Directory {
-    fn new(state: State, _env: Env) -> Self {
-        Self { state }
+    fn new(state: State, env: Env) -> Self {
+        Self { state, env }
     }
 
     async fn fetch(&self, mut req: Request) -> Result<Response> {
@@ -553,6 +578,30 @@ impl DurableObject for Directory {
         }
         let body: Value = req.json().await.unwrap_or_default();
         let field = |k: &str, n: usize| cut(body[k].as_str().unwrap_or(""), n);
+        if path.starts_with("/api/data") {
+            return self.data(&uid, &path, &body).await;
+        }
+        if path.starts_with("/api/recharge") {
+            // Cloudflare works out the country from the user's IP address.
+            let country = req.headers().get("CF-IPCountry")?.unwrap_or_default();
+            let currency = recharge::currency(&country);
+            // Name and WhatsApp only: the CNIC never leaves the Data Center.
+            let sellers: Vec<Value> = self.sellers().await?.iter().map(|s| json!({ "name": s.name, "whatsapp": s.whatsapp, "official": s.role == roles::OFFICIAL_SELLER })).collect();
+            let key = format!("history:{uid}");
+            let mut history = self.load::<Vec<Value>>(key.clone()).await.unwrap_or_default();
+            if path == "/api/recharge/request" && method == Method::Post {
+                let Some(pack) = recharge::PACKS.iter().find(|p| Some(p.0) == body["usd"].as_u64()) else { return fail("Choose a pack", 400) };
+                history.insert(0, json!({ "at": Date::now().as_millis(), "usd": pack.0, "coins": pack.1 + pack.2, "seller": field("seller", 30) }));
+                history.truncate(30);
+                self.write(key, &history).await?;
+                return Response::from_json(&history);
+            }
+            let (rates, updated) = self.rates().await;
+            // If no rate is known we show dollars rather than a wrong local price.
+            let (currency, rate) = match rates[currency].as_f64() { Some(r) => (currency, r), None => ("USD", 1.0) };
+            let packs: Vec<Value> = recharge::PACKS.iter().map(|p| json!({ "usd": p.0, "coins": p.1, "bonus": p.2 })).collect();
+            return Response::from_json(&json!({ "uid": uid, "country": country, "currency": currency, "rate": rate, "updated": updated, "packs": packs, "sellers": sellers, "history": history, "coins": self.coins(&uid).await, "received": self.log(&uid).await }));
+        }
         if path == "/api/store" && method == Method::Get {
             return self.store_view(&uid).await;
         }
@@ -622,7 +671,7 @@ impl DurableObject for Directory {
             }
             self.write(format!("family:{id}"), &family).await?;
             self.write(format!("myfamily:{uid}"), &id).await?;
-            self.set_coins(&uid, (coins - FAMILY_COST)).await?;
+            self.set_coins(&uid, coins - FAMILY_COST).await?;
             return Response::from_json(&family);
         }
         if path == "/api/rooms" && method == Method::Post {

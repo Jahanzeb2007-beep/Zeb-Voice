@@ -1,0 +1,104 @@
+//! Data Center: coin sellers and coin transfers.
+use super::*;
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct Seller {
+    pub uid: String,
+    pub name: String,
+    pub whatsapp: String,
+    pub cnic: String, // private: only the Official ever receives this
+    pub role: String,
+}
+
+impl Directory {
+    // Officials are listed in the Cloudflare secret OFFICIAL_IDS (comma separated).
+    pub(crate) async fn role(&self, uid: &str) -> String {
+        let officials = self.env.var("OFFICIAL_IDS").map(|v| v.to_string()).unwrap_or_default();
+        if !uid.is_empty() && officials.split(',').any(|x| x.trim() == uid) {
+            return roles::OFFICIAL.into();
+        }
+        self.load::<Seller>(format!("seller:{uid}")).await.map(|s| s.role).unwrap_or_default()
+    }
+
+    pub(crate) async fn sellers(&self) -> Result<Vec<Seller>> {
+        let map = self.state.storage().list_with_options(ListOptions::new().prefix("seller:")).await?;
+        let mut list = Vec::new();
+        for key in map.keys() {
+            if let Some(k) = key?.as_string() {
+                if let Some(s) = self.load::<Seller>(k).await { list.push(s); }
+            }
+        }
+        list.sort_by_key(|s| s.role != roles::OFFICIAL_SELLER);
+        Ok(list)
+    }
+
+    pub(crate) async fn log(&self, uid: &str) -> Vec<Value> {
+        self.load(format!("log:{uid}")).await.unwrap_or_default()
+    }
+
+    async fn add_log(&self, uid: &str, entry: Value) -> Result<()> {
+        let mut log = self.log(uid).await;
+        log.insert(0, entry);
+        log.truncate(50);
+        self.write(format!("log:{uid}"), &log).await
+    }
+
+    async fn send(&self, from: &str, to: &str, amount: u64) -> std::result::Result<(), &'static str> {
+        let role = self.role(from).await;
+        if role.is_empty() { return Err("Not allowed"); }
+        if amount == 0 || amount > roles::ENDLESS { return Err("Enter the number of coins"); }
+        if from == to { return Err("You cannot send to yourself"); }
+        let Some(user) = self.load::<Profile>(format!("user:{to}")).await else { return Err("No user has this ID") };
+        let target = self.role(to).await;
+        if !roles::can_send(&role, &target) { return Err("You cannot send coins to this account"); }
+        let left = self.coins(from).await.checked_sub(amount).ok_or("Not enough coins")?;
+        let new = self.coins(to).await.saturating_add(amount).min(roles::ENDLESS);
+        let sender = self.load::<Profile>(format!("user:{from}")).await.map(|p| p.username).unwrap_or_default();
+        let at = Date::now().as_millis();
+        let saved: Result<()> = async {
+            self.set_coins(from, left).await?;
+            self.set_coins(to, new).await?;
+            self.add_log(from, json!({ "at": at, "coins": amount, "name": user.username, "sent": true })).await?;
+            self.add_log(to, json!({ "at": at, "coins": amount, "name": sender, "sent": false })).await
+        }.await;
+        saved.map_err(|_| "Could not save, check the balance before trying again")
+    }
+
+    async fn data_view(&self, uid: &str) -> Result<Response> {
+        let role = self.role(uid).await;
+        let sellers = if role == roles::OFFICIAL { self.sellers().await? } else { Vec::new() };
+        Response::from_json(&json!({ "role": role, "coins": self.coins(uid).await, "sellers": sellers, "log": self.log(uid).await }))
+    }
+
+    pub(crate) async fn data(&self, uid: &str, path: &str, body: &Value) -> Result<Response> {
+        let role = self.role(uid).await;
+        if role.is_empty() {
+            return fail("Only for the Official and coin sellers", 403);
+        }
+        let field = |k: &str, n: usize| cut(body[k].as_str().unwrap_or(""), n);
+        let target = field("uid", 24).to_lowercase();
+        let amount = body["coins"].as_u64().unwrap_or(0);
+        if path == "/api/data/send" {
+            if let Err(e) = self.send(uid, &target, amount).await { return fail(e, 400); }
+        } else if path == "/api/data/seller" || path == "/api/data/remove" {
+            if role != roles::OFFICIAL { return fail("Only the Official can do this", 403); }
+            if path == "/api/data/remove" {
+                self.state.storage().delete(&format!("seller:{target}")).await?;
+            } else {
+                let digits = |k: &str| body[k].as_str().unwrap_or("").chars().filter(char::is_ascii_digit).collect::<String>();
+                let seller = Seller { uid: target.clone(), name: field("name", 30), whatsapp: digits("whatsapp"), cnic: digits("cnic"), role: field("role", 20) };
+                if self.load::<Profile>(format!("user:{target}")).await.is_none() { return fail("No user has this ID. They must save their profile first", 400); }
+                if self.role(&target).await == roles::OFFICIAL { return fail("This is an Official account", 400); }
+                if seller.name.is_empty() { return fail("Enter the name", 400); }
+                if !(10..=15).contains(&seller.whatsapp.len()) { return fail("WhatsApp number with country code, e.g. 92300...", 400); }
+                if seller.cnic.len() != 13 { return fail("CNIC must be 13 digits", 400); }
+                if seller.role != roles::SELLER && seller.role != roles::OFFICIAL_SELLER { return fail("Choose the seller type", 400); }
+                self.write(format!("seller:{target}"), &seller).await?;
+                if amount > 0 && !roles::endless(&seller.role) {
+                    if let Err(e) = self.send(uid, &target, amount).await { return fail(e, 400); }
+                }
+            }
+        }
+        self.data_view(uid).await
+    }
+}

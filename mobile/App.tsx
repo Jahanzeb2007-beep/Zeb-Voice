@@ -9,6 +9,8 @@ import { C } from './theme';
 import { FamilyScreen } from './family';
 import { Tasks } from './familyhome';
 import { RoomBackground } from './RoomBackground';
+import { Recharge } from './Recharge';
+import { DataCenter } from './DataCenter';
 import { Avatar, FrameStore, Worn } from './FrameStore';
 
 const URL_ = 'https://zeb-voice.03440512068j.workers.dev';
@@ -138,6 +140,7 @@ export default function App() {
             <Text style={[s.heading, { flex: 1 }]}>{me.username || 'Guest'}{me.family ? `  【${me.family}】` : ''}</Text>
             <Button title="Edit" onPress={() => setTab('Edit')} />
           </View>
+          <Text selectable style={s.dim}>ID: {me.uid}</Text>
           <View style={s.bar}>
             {['Contributed', 'Following', 'Followers', 'Visitors'].map((n) => (
               <Pressable key={n} style={s.center} onPress={soon}><Text style={s.bold}>0</Text><Text style={s.dim}>{n}</Text></Pressable>
@@ -172,6 +175,10 @@ export default function App() {
         </ScrollView>
       ) : tab === 'Store' || tab === 'Backpack' ? (
         <FrameStore key={tab} mine={tab === 'Backpack'} photo={picture('avatar', me.uid || '', version)} request={(path, method, body) => api(path, token, method, body)} />
+      ) : tab === 'Coins' ? (
+        <Recharge request={(path, method, body) => api(path, token, method, body)} onBack={() => setTab('Profile')} />
+      ) : tab === 'Data Center' ? (
+        <DataCenter request={(path, method, body) => api(path, token, method, body)} />
       ) : tab === 'Reward' ? (
         <Tasks request={(path, method, body) => api(path, token, method, body)} />
       ) : tab === 'Family' ? (
