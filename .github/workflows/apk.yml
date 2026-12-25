@@ -1,14 +1,10 @@
 name: Build APK
 on:
   workflow_dispatch:
-  workflow_run:
-    workflows: [Deploy]
-    types: [completed]
 permissions:
   contents: write
 jobs:
   apk:
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -24,7 +20,7 @@ jobs:
           npm install
           npm install @react-native-google-signin/google-signin
           sed -i 's/BUILD = 0/BUILD = ${{ github.run_number }}/' build.ts
-          npx expo install expo-secure-store expo-image-picker expo-image-manipulator expo-image expo-audio react-native-webrtc@155.0.2
+          npx expo install expo-file-system expo-secure-store expo-image-picker expo-image-manipulator expo-image expo-audio react-native-webrtc@155.0.2
           node -e "const f=require('fs'),j=require('./app.json');Object.assign(j.expo,{name:'Zeb Voice',slug:'zeb-voice'});Object.assign(j.expo.android,{package:'com.zeb.voice',versionCode:${{ github.run_number }},permissions:['RECORD_AUDIO','MODIFY_AUDIO_SETTINGS','ACCESS_NETWORK_STATE','CHANGE_NETWORK_STATE','ACCESS_WIFI_STATE']});f.writeFileSync('app.json',JSON.stringify(j))"
           npx tsc --noEmit
           npx expo prebuild --platform android --no-install
