@@ -460,6 +460,20 @@ impl Directory {
         }
     }
 
+    // Uploads: a normal user once in 2 days, anyone with a role once a day.
+    async fn upload_wait(&self, uid: &str, kind: &str) -> Option<String> {
+        let last = self.load::<u64>(format!("upat:{kind}:{uid}")).await?;
+        let staff = !self.role(uid).await.is_empty() || !self.rank(uid).await.is_empty();
+        let next = last + if staff { 86_400_000 } else { 172_800_000 };
+        let now = Date::now().as_millis();
+        (now < next).then(|| format!("Nayi image {} ghante baad upload kar sakte hain", (next - now + 3_599_999) / 3_600_000))
+    }
+
+    // Phones ask for an image again only when its number here changes.
+    async fn image_changed(&self, id: &str) -> Result<()> {
+        self.write(format!("imgv:{id}"), &Date::now().as_millis()).await
+    }
+
     async fn coins(&self, uid: &str) -> u64 {
         if roles::endless(&self.role(uid).await) { return roles::ENDLESS; }
         self.load(format!("coins2:{uid}")).await.unwrap_or(START_COINS)
@@ -557,6 +571,16 @@ impl DurableObject for Directory {
                 found = Some(room);
             }
             return Response::from_json(&found);
+        }
+        if path == "/api/images" && method == Method::Get {
+            let map = self.state.storage().list_with_options(ListOptions::new().prefix("imgv:")).await?;
+            let mut list = serde_json::Map::new();
+            for key in map.keys() {
+                if let Some(k) = key?.as_string() {
+                    if let Some(at) = self.load::<u64>(k.clone()).await { list.insert(k.trim_start_matches("imgv:").into(), at.into()); }
+                }
+            }
+            return Response::from_json(&list);
         }
         if let Some(uid) = path.strip_prefix("/api/avatar/") {
             let photo = self.photo(uid).await;
@@ -731,6 +755,10 @@ impl DurableObject for Directory {
             let photo = body["photo"].as_str().filter(|p| p.len() <= 90_000).map(String::from);
             let mut gender = field("gender", 6);
             if gender.is_empty() { gender = old.as_ref().map(|p| p.gender.clone()).unwrap_or_default(); }
+            if photo.is_some() {
+                if let Some(wait) = self.upload_wait(&uid, "photo").await { return fail(&wait, 429); }
+            }
+            let uploaded = photo.is_some();
             let profile = Profile {
                 gender,
                 username: field("username", 20),
@@ -743,6 +771,10 @@ impl DurableObject for Directory {
                 return fail("Username is required", 400);
             }
             self.write(format!("user:{uid}"), &profile).await?;
+            if uploaded {
+                self.write(format!("upat:photo:{uid}"), &Date::now().as_millis()).await?;
+                self.image_changed(&uid).await?;
+            }
             return Response::from_json(&json!({ "uid": uid }));
         }
         if path == "/api/family/act" && method == Method::Post {
@@ -792,6 +824,9 @@ impl DurableObject for Directory {
                     (background, bg_until) = (n as u8, inv.owned.get(&id).copied().unwrap_or(0));
                 }
             }
+            if body["image"].is_string() {
+                if let Some(wait) = self.upload_wait(&uid, "cover").await { return fail(&wait, 429); }
+            }
             let room = RoomInfo {
                 no: self.room_no(&uid).await,
                 id: uid.clone(),
@@ -805,6 +840,8 @@ impl DurableObject for Directory {
             };
             if let Some(image) = body["image"].as_str().filter(|i| i.len() <= 90_000) {
                 self.write(format!("cover:{uid}"), &image).await?;
+                self.write(format!("upat:cover:{uid}"), &Date::now().as_millis()).await?;
+                self.image_changed(&uid).await?;
             }
             self.write(format!("room:{uid}"), &room).await?;
             return Response::from_json(&room);

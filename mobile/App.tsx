@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Alert, AppState, BackHandler, FlatList, Image, ImageBackground, Modal, PermissionsAndroid, ScrollView, StatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Nav, Pressable, Reveal, Sparkles } from './Motion';
 import * as SecureStore from 'expo-secure-store';
+import { framesFor, imageChanged, imageNo, keepFrames, read, refreshImages, save as keep } from './cache';
 import Settings, { notifyUpdate } from './Settings';
 import { CountryPicker, Gender, ProfileSetup, Splash, Welcome } from './Auth';
 import * as ImagePicker from 'expo-image-picker';
@@ -43,7 +44,7 @@ async function pickImage() {
   return (await image.saveAsync({ base64: true, compress: 0.6, format: SaveFormat.JPEG })).base64;
 }
 const fail = (e: any) => Alert.alert('Problem', String(e.message || e));
-const picture = (kind: 'avatar' | 'cover', id: string, v = 0) => ({ uri: `${URL_}/api/${kind}/${id}?v=${v}` });
+const picture = (kind: 'avatar' | 'cover', id: string) => ({ uri: `${URL_}/api/${kind}/${id}?v=${imageNo(id)}` });
 
 function Button({ title, onPress }: { title: string; onPress: () => void }) {
   return <Pressable style={s.button} onPress={onPress}><Text style={s.bold}>{title}</Text></Pressable>;
@@ -65,25 +66,23 @@ export default function App() {
   const [tab, setTab] = useState('Home');
   const [shop, setShop] = useState('Frames');
   const [sub, setSub] = useState('Popular');
-  const [rooms, setRooms] = useState<Room[]>([]);
+  const [rooms, setRooms] = useState<Room[]>(() => read<Room[]>('rooms', []));
   const [room, setRoom] = useState<Room | null>(null);
   const [photo, setPhoto] = useState<string>();
   const [splash, setSplash] = useState(true);
   useEffect(() => { const t = setTimeout(() => setSplash(false), 1500); return () => clearTimeout(t); }, []);
-  const [version, setVersion] = useState(Math.floor(Date.now() / 86400000)); // images reload once a day
-
-  // Your own new picture must stay new after a restart, so the image version is remembered for the day.
-  const bump = () => { const v = Date.now(); setVersion(v); SecureStore.setItemAsync('imgv', String(v)).catch(() => {}); };
-  useEffect(() => { SecureStore.getItemAsync('imgv').then((v) => { if (v && Math.floor(Number(v) / 86400000) === Math.floor(Date.now() / 86400000)) setVersion(Number(v)); }).catch(() => {}); }, []);
+  const [, setRedraw] = useState(0); // redraws the screen when new image numbers arrive
+  const newImages = (force = false) => { refreshImages(URL_, force).then((yes) => { if (yes) setRedraw((n) => n + 1); }).catch(() => {}); };
+  useEffect(() => { if (tab === 'Home' && !room) newImages(); }, [tab, room]);
 
   const [worn, setWorn] = useState('');
-  useEffect(() => { if (token && me.uid) api(`/api/worn?u=${me.uid}`, token).then((w: Worn) => setWorn(w[me.uid!] || '')).catch(() => {}); }, [token, me.uid, tab === 'Profile']);
+  useEffect(() => { if (token && me.uid) api(`/api/worn?u=${me.uid}`, token).then((w: Worn) => { keepFrames([me.uid!], w); setWorn(w[me.uid!] || ''); }).catch(() => {}); }, [token, me.uid, tab === 'Profile']);
 
   const loaded = useRef(0);
   const load = (force = false) => {
-    if (!force && Date.now() - loaded.current < 60000) return; // the room list is asked at most once a minute
+    if (!force && Date.now() - loaded.current < 5 * 60000) return; // the saved list shows at once; a new one at most every 5 minutes
     loaded.current = Date.now();
-    api('/api/rooms', token).then(setRooms).catch((e) => { loaded.current = 0; fail(e); });
+    api('/api/rooms', token).then((list: Room[]) => { setRooms(list); keep('rooms', list); }).catch((e) => { loaded.current = 0; fail(e); });
   };
   useEffect(() => {
     (async () => {
@@ -127,8 +126,9 @@ export default function App() {
   }, [tab, room]);
 
   const save = async () => {
-    await api('/api/me', token, 'PUT', { ...me, photo });
-    setMe(await api('/api/me', token)); setPhoto(undefined); bump(); setTab('Profile');
+    try { await api('/api/me', token, 'PUT', { ...me, photo }); } catch (e) { setPhoto(undefined); throw e; }
+    if (photo) imageChanged(me.uid!);
+    setMe(await api('/api/me', token)); setPhoto(undefined); setTab('Profile');
   };
   const openClub = (c: Club) => (me.username ? setRoom({ id: c.id, name: c.id === '786' ? 'Zeb Voice Official' : `${c.country} Customer Support`, owner: '', count: c.count, country: c.id === '786' ? 'Pakistan' : c.country, background: c.id === '786' ? 11 : 14 }) : setTab('Edit'));
   const myRoom = async () => {
@@ -143,8 +143,8 @@ export default function App() {
 
   if (splash || !token) return <Splash />;
   if (!me.account) return <Welcome login={login} />;
-  if (!me.username || !me.gender) return <ProfileSetup key={me.uid} me={me} photo={picture('avatar', me.uid || '', version)} upload={pickImage}
-    save={async (body) => { await api('/api/me', token, 'PUT', body); setMe(await api('/api/me', token)); bump(); setTab('Home'); }} />;
+  if (!me.username || !me.gender) return <ProfileSetup key={me.uid} me={me} photo={picture('avatar', me.uid || '')} upload={pickImage}
+    save={async (body) => { await api('/api/me', token, 'PUT', body); if ((body as { photo?: string }).photo) imageChanged(me.uid!); setMe(await api('/api/me', token)); setTab('Home'); }} />;
   if (room) return <RoomScreen room={room} token={token} owner={room.id === me.uid} onExit={() => setRoom(null)} />;
   return (
     <View style={s.screen}>
@@ -166,11 +166,11 @@ export default function App() {
           </View>
           {sub === 'Following' || sub === 'Events' ? <Page name={sub} /> : (
           <FlatList
-            data={(sub === 'Popular' ? [...rooms].sort((x, y) => y.count - x.count) : rooms).filter((r) => r.id.length > 3)} numColumns={3} keyExtractor={(r) => r.id} refreshing={false} onRefresh={() => { bump(); load(true); }}
+            data={(sub === 'Popular' ? [...rooms].sort((x, y) => y.count - x.count) : rooms).filter((r) => r.id.length > 3)} numColumns={3} keyExtractor={(r) => r.id} refreshing={false} onRefresh={() => { newImages(true); load(true); }}
             ListEmptyComponent={<Text style={s.dim}>No rooms yet. Pull down to refresh.</Text>}
             renderItem={({ item }) => (
               <Luxe colors={['#4a1d63', '#2a1745', '#140b26']} style={s.tile} onPress={() => (me.username ? setRoom(item) : setTab('Edit'))}>
-                <ImageBackground style={[s.fill, { alignSelf: 'stretch' }]} source={picture('cover', item.id, version)}>
+                <ImageBackground style={[s.fill, { alignSelf: 'stretch' }]} source={picture('cover', item.id)}>
                   <Text style={s.tag}>🎙 {item.count}</Text>
                   <Text style={s.tag} numberOfLines={1}>{FLAGS[item.country || ''] || '🌍'} {item.name}</Text>
                   {!!item.no && <Text style={s.tag}>ID {item.no}</Text>}
@@ -183,7 +183,7 @@ export default function App() {
       ) : tab === 'Profile' ? (
         <ScrollView>
           <View style={s.header}>
-            <Avatar source={picture('avatar', me.uid || '', version)} size={58} frame={worn} />
+            <Avatar source={picture('avatar', me.uid || '')} size={58} frame={worn} />
             <Text style={[s.heading, { flex: 1 }, rankStyle(me.rank)]}>{RANK[me.rank || '']?.icon}{me.username || 'Guest'}{me.family ? `  【${me.family}】` : ''}</Text>
             <Button title="Edit" onPress={() => setTab('Edit')} />
           </View>
@@ -211,7 +211,7 @@ export default function App() {
       ) : tab === 'Edit' ? (
         <ScrollView keyboardShouldPersistTaps="handled">
           <Pressable style={s.center} onPress={() => pickImage().then((p) => p && setPhoto(p)).catch(fail)}>
-            <Image style={s.avatar} source={photo ? { uri: `data:image/jpeg;base64,${photo}` } : picture('avatar', me.uid || '', version)} />
+            <Image style={s.avatar} source={photo ? { uri: `data:image/jpeg;base64,${photo}` } : picture('avatar', me.uid || '')} />
             <Text style={s.dim}>Change photo</Text>
           </Pressable>
           <Field placeholder="Username" value={me.username} onChangeText={(username) => setMe({ ...me, username })} />
@@ -224,7 +224,7 @@ export default function App() {
       ) : tab === 'Store' || tab === 'Backpack' ? (
         <View style={{ flex: 1 }}>
           {tab === 'Store' && <Choices items={['Frames', 'Themes']} value={shop} onPick={setShop} />}
-          {tab === 'Store' && shop === 'Themes' ? <ThemeStore request={(path, method, body) => api(path, token, method, body)} /> : <FrameStore key={tab} mine={tab === 'Backpack'} photo={picture('avatar', me.uid || '', version)} request={(path, method, body) => api(path, token, method, body)} />}
+          {tab === 'Store' && shop === 'Themes' ? <ThemeStore request={(path, method, body) => api(path, token, method, body)} /> : <FrameStore key={tab} mine={tab === 'Backpack'} photo={picture('avatar', me.uid || '')} request={(path, method, body) => api(path, token, method, body)} />}
         </View>
       ) : tab === 'Coins' ? (
         <Recharge request={(path, method, body) => api(path, token, method, body)} onBack={() => setTab('Profile')} />
@@ -238,7 +238,7 @@ export default function App() {
         <FamilyScreen
           uid={me.username ? me.uid || '' : ''}
           request={(path, method, body) => api(path, token, method, body)}
-          cover={(id) => ({ uri: `${URL_}/api/family-cover/${id}?v=${version}` })}
+          cover={(id) => ({ uri: `${URL_}/api/family-cover/${id}?v=1` })}
           pick={pickImage}
           onOpen={setTab}
           onBack={() => setTab('Profile')}
@@ -273,10 +273,9 @@ function RoomScreen({ room, token, owner, onExit }: { room: Room; token: string;
   const [talking, setTalking] = useState('');
   const [emoji, setEmoji] = useState(false);
   const [edit, setEdit] = useState<(Room & { image?: string }) | null>(null);
-  const [version, setVersion] = useState(Date.now());
-  const [worn, setWorn] = useState<Worn>({});
+    const [worn, setWorn] = useState<Worn>({});
   const seated = seats.map((x) => x?.uid).filter(Boolean).join(',');
-  useEffect(() => { if (seated) api(`/api/worn?u=${seated}`, token).then(setWorn).catch(() => {}); }, [seated]);
+  useEffect(() => { if (seated) framesFor(seated.split(','), (list) => api(`/api/worn?u=${list}`, token)).then(setWorn).catch(() => {}); }, [seated]);
   const live = useRef<any>({ n: 0, key: 0, waiting: {}, heard: new Set(), known: new Set(), queue: Promise.resolve() });
 
   const call = (t: string, data: object = {}) => new Promise<any>((ok, no) => {
@@ -367,7 +366,8 @@ function RoomScreen({ room, token, owner, onExit }: { room: Room; token: string;
   const say = () => { if (text.trim()) call('chat', { text }).catch(fail); setText(''); };
   const saveRoom = async () => {
     await api('/api/rooms', token, 'POST', edit!);
-    setEdit(null); setVersion(Date.now()); await call('state');
+    if (edit!.image) imageChanged(room.id);
+    setEdit(null); await call('state');
   };
 
   return (
@@ -375,7 +375,7 @@ function RoomScreen({ room, token, owner, onExit }: { room: Room; token: string;
       <View style={s.shade}>
         <Sparkles />
         <View style={s.header}>
-          <Image style={s.cover} source={picture('cover', info.id, version)} />
+          <Image style={s.cover} source={picture('cover', info.id)} />
           <View style={{ flex: 1 }}>
             <Text style={s.bold} numberOfLines={1}>{FLAGS[info.country || ''] || '🌍'} {info.name}</Text>
             {info.id.length === 3 ? <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}><RoomNumber id={info.id} size={18} /><Text style={s.dim}>👥 {people.length}</Text></View> : <Text style={s.dim}>ID {info.no || '…'}  👥 {people.length}</Text>}

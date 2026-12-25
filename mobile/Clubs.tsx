@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Alert, ImageBackground, ScrollView, Text, TextInput, View } from 'react-native';
 import { Pressable } from './Motion';
 import { THEMES } from './themeList';
+import { read, save } from './cache';
 
 export const RANK: Record<string, { color: string; icon: string }> = { official: { color: '#ffd23f', icon: '👑 ' }, cs: { color: '#35e0ff', icon: '🎧 ' }, manager: { color: '#59ff9c', icon: '💼 ' } };
 export const rankStyle = (rank?: string) => (rank && RANK[rank] ? { color: RANK[rank].color, fontWeight: '900' as const, textShadowColor: RANK[rank].color, textShadowRadius: 8 } : undefined);
@@ -13,13 +14,13 @@ export const RoomNumber = ({ id, size = 22 }: { id: string; size?: number }) => 
 
 type Props = { request: (path: string) => Promise<any>; open: (club: Club) => void };
 
-let saved: { at: number; clubs: Club[] } = { at: 0, clubs: [] }; // ask the server at most once a minute
+let saved: { at: number; clubs: Club[] } = { at: 0, clubs: read<Club[]>('clubs', []) }; // shown at once; asked at most every 5 minutes
 
 function useClubs(request: Props['request']) {
   const [clubs, setClubs] = useState<Club[]>(saved.clubs);
   useEffect(() => {
-    if (Date.now() - saved.at < 60000) return;
-    request('/api/clubs').then((list: Club[]) => { saved = { at: Date.now(), clubs: list }; setClubs(list); }).catch(() => {});
+    if (Date.now() - saved.at < 5 * 60000) return;
+    request('/api/clubs').then((list: Club[]) => { saved = { at: Date.now(), clubs: list }; save('clubs', list); setClubs(list); }).catch(() => {});
   }, []);
   return clubs;
 }

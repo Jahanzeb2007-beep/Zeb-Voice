@@ -32,7 +32,10 @@ impl Directory {
         let Ok(mut res) = Fetch::Url(url).send().await else { return };
         if let Ok(bytes) = res.bytes().await {
             let text = STANDARD.encode(bytes);
-            if res.status_code() == 200 && text.len() <= 90_000 { self.write(format!("gphoto:{uid}"), &text).await.ok(); }
+            if res.status_code() == 200 && text.len() <= 90_000 && self.load::<String>(format!("gphoto:{uid}")).await.as_ref() != Some(&text) {
+                self.write(format!("gphoto:{uid}"), &text).await.ok();
+                self.write(format!("imgv:{uid}"), &Date::now().as_millis()).await.ok();
+            }
         }
     }
 
