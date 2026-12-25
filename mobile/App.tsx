@@ -68,12 +68,23 @@ export default function App() {
   const [rooms, setRooms] = useState<Room[]>([]);
   const [room, setRoom] = useState<Room | null>(null);
   const [photo, setPhoto] = useState<string>();
-  const [version, setVersion] = useState(Date.now());
+  const [splash, setSplash] = useState(true);
+  useEffect(() => { const t = setTimeout(() => setSplash(false), 1500); return () => clearTimeout(t); }, []);
+  const [version, setVersion] = useState(Math.floor(Date.now() / 86400000)); // images reload once a day
+
+  // Your own new picture must stay new after a restart, so the image version is remembered for the day.
+  const bump = () => { const v = Date.now(); setVersion(v); SecureStore.setItemAsync('imgv', String(v)).catch(() => {}); };
+  useEffect(() => { SecureStore.getItemAsync('imgv').then((v) => { if (v && Math.floor(Number(v) / 86400000) === Math.floor(Date.now() / 86400000)) setVersion(Number(v)); }).catch(() => {}); }, []);
 
   const [worn, setWorn] = useState('');
-  useEffect(() => { if (token && me.uid) api(`/api/worn?u=${me.uid}`, token).then((w: Worn) => setWorn(w[me.uid!] || '')).catch(() => {}); }, [token, me.uid, tab, room]);
+  useEffect(() => { if (token && me.uid) api(`/api/worn?u=${me.uid}`, token).then((w: Worn) => setWorn(w[me.uid!] || '')).catch(() => {}); }, [token, me.uid, tab === 'Profile']);
 
-  const load = () => api('/api/rooms', token).then((r) => { setRooms(r); setVersion(Date.now()); }).catch(fail);
+  const loaded = useRef(0);
+  const load = (force = false) => {
+    if (!force && Date.now() - loaded.current < 60000) return; // the room list is asked at most once a minute
+    loaded.current = Date.now();
+    api('/api/rooms', token).then(setRooms).catch((e) => { loaded.current = 0; fail(e); });
+  };
   useEffect(() => {
     (async () => {
       let t = await SecureStore.getItemAsync('token');
@@ -103,7 +114,7 @@ export default function App() {
     if (!profile.account) throw new Error('Server ne login save nahi kiya. Deploy check karein.');
   };
   const logout = async () => { await session((await api('/api/register', '', 'POST')).token); };
-  useEffect(() => { if (token && !room) load(); }, [token, room, tab]);
+  useEffect(() => { if (token && !room && tab === 'Home') load(); }, [token, room, tab]);
   useEffect(() => { if (token && tab === 'Profile') api('/api/me', token).then(setMe).catch(fail); }, [tab]);
 
   const main = ['Home', 'Games', 'Explore', 'Message', 'Profile'];
@@ -117,7 +128,7 @@ export default function App() {
 
   const save = async () => {
     await api('/api/me', token, 'PUT', { ...me, photo });
-    setMe(await api('/api/me', token)); setPhoto(undefined); setVersion(Date.now()); setTab('Profile');
+    setMe(await api('/api/me', token)); setPhoto(undefined); bump(); setTab('Profile');
   };
   const openClub = (c: Club) => (me.username ? setRoom({ id: c.id, name: c.id === '786' ? 'Zeb Voice Official' : `${c.country} Customer Support`, owner: '', count: c.count, country: c.id === '786' ? 'Pakistan' : c.country, background: c.id === '786' ? 11 : 14 }) : setTab('Edit'));
   const myRoom = async () => {
@@ -130,10 +141,10 @@ export default function App() {
     setRoom(await api('/api/rooms', token, 'POST', {}));
   };
 
-  if (!token) return <Splash />;
+  if (splash || !token) return <Splash />;
   if (!me.account) return <Welcome login={login} />;
   if (!me.username || !me.gender) return <ProfileSetup key={me.uid} me={me} photo={picture('avatar', me.uid || '', version)} upload={pickImage}
-    save={async (body) => { await api('/api/me', token, 'PUT', body); setMe(await api('/api/me', token)); setVersion(Date.now()); setTab('Home'); }} />;
+    save={async (body) => { await api('/api/me', token, 'PUT', body); setMe(await api('/api/me', token)); bump(); setTab('Home'); }} />;
   if (room) return <RoomScreen room={room} token={token} owner={room.id === me.uid} onExit={() => setRoom(null)} />;
   return (
     <View style={s.screen}>
@@ -155,7 +166,7 @@ export default function App() {
           </View>
           {sub === 'Following' || sub === 'Events' ? <Page name={sub} /> : (
           <FlatList
-            data={(sub === 'Popular' ? [...rooms].sort((x, y) => y.count - x.count) : rooms).filter((r) => r.id.length > 3)} numColumns={3} keyExtractor={(r) => r.id} refreshing={false} onRefresh={load}
+            data={(sub === 'Popular' ? [...rooms].sort((x, y) => y.count - x.count) : rooms).filter((r) => r.id.length > 3)} numColumns={3} keyExtractor={(r) => r.id} refreshing={false} onRefresh={() => { bump(); load(true); }}
             ListEmptyComponent={<Text style={s.dim}>No rooms yet. Pull down to refresh.</Text>}
             renderItem={({ item }) => (
               <Luxe colors={['#4a1d63', '#2a1745', '#140b26']} style={s.tile} onPress={() => (me.username ? setRoom(item) : setTab('Edit'))}>
