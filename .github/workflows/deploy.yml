@@ -3,11 +3,24 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+# A newer push cancels an older deploy, so an old build can never replace a new update.
+concurrency:
+  group: deploy
+  cancel-in-progress: true
 jobs:
   deploy:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@v6
+        with: { node-version: 22 }
+      - name: Build the app update
+        run: |
+          bash tools/app.sh
+          (cd app && npx expo export --platform android)
+          node tools/ota.js
+          rm -rf app
       - run: rustup target add wasm32-unknown-unknown
       - uses: cloudflare/wrangler-action@v4
         with:
