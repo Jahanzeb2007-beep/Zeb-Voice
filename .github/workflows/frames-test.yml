@@ -1,0 +1,31 @@
+name: Frames Test
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: 16 frames animate and fit the DP
+        run: |
+          pip install numpy pillow scipy
+          python3 tools/check_frames.py
+      - name: Price and lock rules
+        run: rustc --edition 2021 --test src/store.rs -o /tmp/rules && /tmp/rules
+      - uses: actions/setup-node@v6
+        with: { node-version: 22 }
+      - name: User can buy and use a frame (local server)
+        run: |
+          rustup target add wasm32-unknown-unknown
+          npx -y wrangler@4 dev --port 8787 > server.log 2>&1 &
+          for i in $(seq 180); do curl -sf http://127.0.0.1:8787/api/rooms > /dev/null && break; sleep 5; done
+          python3 tools/check_store.py || { cat server.log; exit 1; }
+      - name: App code compiles
+        run: |
+          npx -y create-expo-app@latest /tmp/app --template blank-typescript@sdk-58 --no-install
+          cp -r mobile/. /tmp/app/
+          cd /tmp/app
+          npm install
+          npx expo install expo-secure-store expo-image-picker expo-image-manipulator expo-image expo-audio react-native-webrtc@155.0.2
+          npx tsc --noEmit
