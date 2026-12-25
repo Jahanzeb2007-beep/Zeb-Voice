@@ -1,5 +1,6 @@
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View, ViewStyle } from 'react-native';
 import { C } from './theme';
+import { RankBoard } from './LuxeCards';
 
 export const soon = () => Alert.alert('Coming soon', 'Ye feature next update mein aayega.');
 
@@ -23,7 +24,7 @@ const chips = (items: string[]) => <View style={g.grid}>{items.map((c) => <Tap k
 const stats = (items: string[]) => <View style={g.grid}>{items.map((n) => <Tap key={n} style={[g.tile, { width: '48%', borderLeftWidth: 4, borderColor: C.gold }]}><T z={26}>0</T><T c={C.dim}>{n}</T></Tap>)}</View>;
 
 const PAGES: Record<string, () => React.ReactNode> = {
-  Rank: () => <>{chips(['Daily', 'Weekly', 'Monthly'])}<View style={g.podium}>{[['🥈', 90], ['🥇', 130], ['🥉', 70]].map(([m, h]) => <Tap key={m} style={[g.step, { height: Number(h) }]}><T z={32}>{m}</T><T c={C.dim}>Empty</T></Tap>)}</View>{list(['Position 4', 'Position 5', 'Position 6'], '👤', '0 points', 'View')}</>,
+  Rank: () => <RankBoard />,
   CP: () => <>{hero('💞', 'CP ranking', 'Top couples yahan nazar aayenge', '#7a1f45')}{list(['Couple 1', 'Couple 2', 'Couple 3'], '👩‍❤️‍👨', '0 love points', 'View')}</>,
   Store: () => <>{chips(['Frames', 'Entrance', 'Bubbles', 'Themes'])}{tiles(['🖼️|Gold frame', '🌙|Crescent frame', '🚗|Car entry', '🦅|Shaheen entry', '💬|Green bubble', '🎆|Eid theme'], '48%', { paddingVertical: 28 })}</>,
   Backpack: () => <>{chips(['Gifts', 'Frames', 'Entries'])}{tiles(['➕|Empty', '➕|Empty', '➕|Empty', '➕|Empty', '➕|Empty', '➕|Empty', '➕|Empty', '➕|Empty', '➕|Empty'], '31%', { borderStyle: 'dashed', borderWidth: 1, borderColor: C.dim })}</>,

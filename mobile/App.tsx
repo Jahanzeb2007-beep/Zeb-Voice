@@ -7,6 +7,7 @@ import { mediaDevices, MediaStream, RTCPeerConnection } from 'react-native-webrt
 import { Page, soon } from './screens';
 import { C } from './theme';
 import { FireSeat } from './LuxeFx';
+import { Luxe, TopCards } from './LuxeCards';
 import { BOOST, levels, lowData, MIC } from './voice';
 import { FamilyScreen } from './family';
 import { Tasks } from './familyhome';
@@ -110,11 +111,7 @@ export default function App() {
             <Text style={[s.heading, { flex: 1 }]}>Zeb Voice 🇵🇰</Text>
             <Pressable onPress={() => setTab('Search')}><Text style={s.icon}>🔍</Text></Pressable>
           </View>
-          <View style={s.header}>
-            {[['Rank', '🏆'], ['CP', '💞'], ['Family', '🛡️']].map(([n, i]) => (
-              <Pressable key={n} style={s.top} onPress={() => setTab(n)}><Text style={s.icon}>{i}</Text><Text style={s.bold}>{n}</Text></Pressable>
-            ))}
-          </View>
+          <TopCards open={setTab} />
           <View style={s.bar}>
             {['Recent', 'Following', 'Popular', 'Events'].map((n) => (
               <Pressable key={n} style={s.sub} onPress={() => setSub(n)}><Text style={sub === n ? s.active : s.dim}>{n}</Text></Pressable>
@@ -125,12 +122,12 @@ export default function App() {
             data={sub === 'Popular' ? [...rooms].sort((x, y) => y.count - x.count) : rooms} numColumns={3} keyExtractor={(r) => r.id} refreshing={false} onRefresh={load}
             ListEmptyComponent={<Text style={s.dim}>No rooms yet. Pull down to refresh.</Text>}
             renderItem={({ item }) => (
-              <Pressable style={s.tile} onPress={() => (me.username ? setRoom(item) : setTab('Edit'))}>
-                <ImageBackground style={s.fill} source={picture('cover', item.id, version)}>
+              <Luxe colors={['#4a1d63', '#2a1745', '#140b26']} style={s.tile} onPress={() => (me.username ? setRoom(item) : setTab('Edit'))}>
+                <ImageBackground style={[s.fill, { alignSelf: 'stretch' }]} source={picture('cover', item.id, version)}>
                   <Text style={s.tag}>🎙 {item.count}</Text>
                   <Text style={s.tag} numberOfLines={1}>{FLAGS[item.country || ''] || '🌍'} {item.name}</Text>
                 </ImageBackground>
-              </Pressable>
+              </Luxe>
             )}
           />)}
           <Pressable style={s.floating} onPress={() => myRoom().catch(fail)}><Text style={s.bold}>🎙 Your room</Text></Pressable>
@@ -393,7 +390,7 @@ const s = StyleSheet.create({
   wrap: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', marginVertical: 8 },
   chip: { borderWidth: 1, borderColor: '#6d4a93', borderRadius: 18, paddingHorizontal: 12, paddingVertical: 8, margin: 4 },
   selected: { backgroundColor: '#b3246b' },
-  tile: { elevation: 10, shadowColor: '#ff4fa3', width: '31.8%', aspectRatio: 1, margin: '0.75%', borderRadius: 14, borderWidth: 2, borderColor: '#ffd36b', overflow: 'hidden', backgroundColor: '#2a1745' },
+  tile: { width: '31.8%', aspectRatio: 0.85, margin: '0.75%' },
   tag: { color: '#fff', backgroundColor: 'rgba(0,0,0,0.5)', alignSelf: 'flex-start', borderRadius: 8, paddingHorizontal: 6, margin: 4 },
   floating: { position: 'absolute', right: 8, bottom: 12, backgroundColor: '#b3246b', borderRadius: 28, padding: 16 },
   header: { flexDirection: 'row', alignItems: 'center', gap: 6 },
