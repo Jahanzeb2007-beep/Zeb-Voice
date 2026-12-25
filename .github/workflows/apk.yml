@@ -16,7 +16,7 @@ jobs:
           cp -r mobile/. app/
           cd app
           npm install
-          npx expo install expo-secure-store expo-image-picker expo-image-manipulator react-native-webrtc@155.0.2
+          npx expo install expo-secure-store expo-image-picker expo-image-manipulator expo-image expo-audio react-native-webrtc@155.0.2
           node -e "const f=require('fs'),j=require('./app.json');Object.assign(j.expo,{name:'Zeb Voice',slug:'zeb-voice'});Object.assign(j.expo.android,{package:'com.zeb.voice',permissions:['RECORD_AUDIO','MODIFY_AUDIO_SETTINGS','ACCESS_NETWORK_STATE','CHANGE_NETWORK_STATE','ACCESS_WIFI_STATE']});f.writeFileSync('app.json',JSON.stringify(j))"
           npx tsc --noEmit
           npx expo prebuild --platform android --no-install
