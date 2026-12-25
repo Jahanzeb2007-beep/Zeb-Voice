@@ -3,6 +3,7 @@ import { Alert, AppState, BackHandler, FlatList, Image, ImageBackground, Modal, 
 import { Nav, Pressable, Reveal, Sparkles } from './Motion';
 import * as SecureStore from 'expo-secure-store';
 import Settings, { notifyUpdate } from './Settings';
+import { CountryPicker, Gender, ProfileSetup, Splash, Welcome } from './Auth';
 import * as ImagePicker from 'expo-image-picker';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { mediaDevices, MediaStream, RTCPeerConnection } from 'react-native-webrtc';
@@ -23,10 +24,10 @@ import { Avatar, FrameStore, Worn } from './FrameStore';
 const URL_ = 'https://zeb-voice.03440512068j.workers.dev';
 const BACKGROUNDS = [null, require('./assets/bg1.jpg'), require('./assets/bg2.jpg'), require('./assets/bg3.jpg')];
 const FLAGS: Record<string, string> = { Pakistan: '🇵🇰', India: '🇮🇳', Bangladesh: '🇧🇩', 'Saudi Arabia': '🇸🇦', UAE: '🇦🇪', UK: '🇬🇧', USA: '🇺🇸', Nepal: '🇳🇵', China: '🇨🇳', Turkey: '🇹🇷', Malaysia: '🇲🇾', Indonesia: '🇮🇩', Bhutan: '🇧🇹' };
-type Room = { id: string; name: string; owner: string; count: number; country?: string; background?: number; bg_until?: number;  seats?: number };
+type Room = { id: string; name: string; owner: string; count: number; no?: string; country?: string; background?: number; bg_until?: number;  seats?: number };
 type Seat = { rank?: string; name: string; uid: string | null; sid: string | null } | null;
 type Member = { rank?: string; id: string; name: string; uid: string | null };
-type Profile = { rank?: string; uid?: string; username?: string; dob?: string; country?: string; bio?: string; family?: string };
+type Profile = { rank?: string; uid?: string; username?: string; dob?: string; country?: string; bio?: string; family?: string; gender?: string; account?: boolean };
 type Line = { rank?: string; key: number; name: string; uid: string | null; text: string };
 
 async function api(path: string, token: string, method = 'GET', body?: object) {
@@ -67,6 +68,8 @@ export default function App() {
   const [rooms, setRooms] = useState<Room[]>([]);
   const [room, setRoom] = useState<Room | null>(null);
   const [photo, setPhoto] = useState<string>();
+  const [splash, setSplash] = useState(true);
+  useEffect(() => { const t = setTimeout(() => setSplash(false), 1500); return () => clearTimeout(t); }, []);
   const [version, setVersion] = useState(Date.now());
 
   const [worn, setWorn] = useState('');
@@ -125,6 +128,10 @@ export default function App() {
     setRoom(await api('/api/rooms', token, 'POST', {}));
   };
 
+  if (splash || !token) return <Splash />;
+  if (!me.account) return <Welcome login={login} />;
+  if (!me.username || !me.gender) return <ProfileSetup key={me.uid} me={me} photo={picture('avatar', me.uid || '', version)} upload={pickImage}
+    save={async (body) => { await api('/api/me', token, 'PUT', body); setMe(await api('/api/me', token)); setVersion(Date.now()); setTab('Home'); }} />;
   if (room) return <RoomScreen room={room} token={token} owner={room.id === me.uid} onExit={() => setRoom(null)} />;
   return (
     <View style={s.screen}>
@@ -153,6 +160,7 @@ export default function App() {
                 <ImageBackground style={[s.fill, { alignSelf: 'stretch' }]} source={picture('cover', item.id, version)}>
                   <Text style={s.tag}>🎙 {item.count}</Text>
                   <Text style={s.tag} numberOfLines={1}>{FLAGS[item.country || ''] || '🌍'} {item.name}</Text>
+                  {!!item.no && <Text style={s.tag}>ID {item.no}</Text>}
                 </ImageBackground>
               </Luxe>
             )}
@@ -196,7 +204,8 @@ export default function App() {
           <Field placeholder="Username" value={me.username} onChangeText={(username) => setMe({ ...me, username })} />
           <Field placeholder="Date of birth (YYYY-MM-DD)" value={me.dob} onChangeText={(dob) => setMe({ ...me, dob })} />
           <Field placeholder="About you" value={me.bio} onChangeText={(bio) => setMe({ ...me, bio })} />
-          <Choices items={[...Object.keys(FLAGS), 'Other']} value={me.country} onPick={(country) => setMe({ ...me, country })} />
+          <Gender value={me.gender} onPick={(gender) => setMe({ ...me, gender })} />
+          <CountryPicker value={me.country} onPick={(country) => setMe({ ...me, country })} />
           <Button title="Save profile" onPress={() => save().catch(fail)} />
         </ScrollView>
       ) : tab === 'Store' || tab === 'Backpack' ? (
@@ -207,7 +216,7 @@ export default function App() {
       ) : tab === 'Coins' ? (
         <Recharge request={(path, method, body) => api(path, token, method, body)} onBack={() => setTab('Profile')} />
       ) : tab === 'Settings' ? (
-        <Settings login={login} logout={logout} />
+        <Settings edit={() => setTab('Edit')} logout={logout} />
       ) : tab === 'Data Center' ? (
         <DataCenter request={(path, method, body) => api(path, token, method, body)} />
       ) : tab === 'Reward' ? (
@@ -356,7 +365,7 @@ function RoomScreen({ room, token, owner, onExit }: { room: Room; token: string;
           <Image style={s.cover} source={picture('cover', info.id, version)} />
           <View style={{ flex: 1 }}>
             <Text style={s.bold} numberOfLines={1}>{FLAGS[info.country || ''] || '🌍'} {info.name}</Text>
-            {info.id.length === 3 ? <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}><RoomNumber id={info.id} size={18} /><Text style={s.dim}>👥 {people.length}</Text></View> : <Text style={s.dim}>ID {info.id.slice(0, 6)}  👥 {people.length}</Text>}
+            {info.id.length === 3 ? <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}><RoomNumber id={info.id} size={18} /><Text style={s.dim}>👥 {people.length}</Text></View> : <Text style={s.dim}>ID {info.no || '…'}  👥 {people.length}</Text>}
           </View>
           {owner && <Button title="⚙️" onPress={() => setEdit({ ...info })} />}
           <Button title="⏻" onPress={onExit} />

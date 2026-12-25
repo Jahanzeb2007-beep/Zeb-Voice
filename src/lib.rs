@@ -347,6 +347,7 @@ fn uuid_safe(room: &str) -> String {
 #[serde(default)]
 struct Profile {
     username: String,
+    gender: String,
     dob: String,
     country: String,
     bio: String,
@@ -360,6 +361,7 @@ fn seat_limit(info: &Value) -> usize {
 #[derive(Serialize, Deserialize, Default)]
 #[serde(default)]
 struct RoomInfo {
+    no: String,
     country: String,
     background: u8,
     #[serde(default)]
@@ -438,6 +440,24 @@ impl Directory {
             }
         }
         (old, at)
+    }
+
+    // A user's room gets its own 6 digit number once, and keeps it.
+    async fn room_no(&self, uid: &str) -> String {
+        if let Some(n) = self.load::<String>(format!("roomno:{uid}")).await { return n; }
+        loop {
+            let n = (100_000 + uuid::Uuid::new_v4().as_u128() % 900_000).to_string();
+            if self.load::<String>(format!("roomnum:{n}")).await.is_some() { continue; }
+            if self.write(format!("roomnum:{n}"), &uid).await.is_err() || self.write(format!("roomno:{uid}"), &n).await.is_err() { return String::new(); }
+            return n;
+        }
+    }
+
+    async fn photo(&self, uid: &str) -> Option<String> {
+        match self.load::<Profile>(format!("user:{uid}")).await.and_then(|p| p.photo) {
+            Some(p) => Some(p),
+            None => self.load(format!("gphoto:{uid}")).await,
+        }
     }
 
     async fn coins(&self, uid: &str) -> u64 {
@@ -531,6 +551,7 @@ impl DurableObject for Directory {
                 if room.seats == 0 {
                     room.seats = 8;
                 }
+                if room.id.len() > 3 && room.no.is_empty() { room.no = self.room_no(&room.id).await; }
                 room.count = query(&url, "n").and_then(|n| n.parse().ok()).unwrap_or(0.0);
                 self.write(key, &room).await?;
                 found = Some(room);
@@ -538,7 +559,7 @@ impl DurableObject for Directory {
             return Response::from_json(&found);
         }
         if let Some(uid) = path.strip_prefix("/api/avatar/") {
-            let photo = self.load::<Profile>(format!("user:{uid}")).await.and_then(|p| p.photo);
+            let photo = self.photo(uid).await;
             let Some(bytes) = photo.and_then(|p| STANDARD.decode(p).ok()) else { return Response::error("No photo", 404) };
             let res = Response::from_bytes(bytes)?;
             res.headers().clone().set("Content-Type", "image/jpeg")?;
@@ -547,7 +568,7 @@ impl DurableObject for Directory {
         if let Some(id) = path.strip_prefix("/api/cover/") {
             let cover = match self.load::<String>(format!("cover:{id}")).await {
                 Some(c) => Some(c),
-                None => self.load::<Profile>(format!("user:{id}")).await.and_then(|p| p.photo),
+                None => self.photo(id).await,
             };
             let Some(bytes) = cover.and_then(|c| STANDARD.decode(c).ok()) else { return Response::error("No image", 404) };
             let res = Response::from_bytes(bytes)?;
@@ -575,6 +596,11 @@ impl DurableObject for Directory {
             let body: Value = req.json().await?;
             return self.login(body).await;
         }
+        if path == "/api/code" && method == Method::Post {
+            let ip = req.headers().get("CF-Connecting-IP")?.unwrap_or_default();
+            let body: Value = req.json().await?;
+            return self.send_code(body, ip).await;
+        }
         if path == "/api/register" && method == Method::Post {
             return Response::from_json(&json!({ "token": uuid::Uuid::new_v4().to_string() }));
         }
@@ -600,7 +626,11 @@ impl DurableObject for Directory {
             let mut rooms = Vec::new();
             for key in map.keys() {
                 if let Some(k) = key?.as_string() {
-                    if let Some(room) = self.load::<RoomInfo>(k).await {
+                    if let Some(mut room) = self.load::<RoomInfo>(k).await {
+                        if room.id.len() > 3 && room.no.is_empty() {
+                            room.no = self.room_no(&room.id).await;
+                            self.write(format!("room:{}", room.id), &room).await?;
+                        }
                         rooms.push(room);
                     }
                 }
@@ -619,7 +649,7 @@ impl DurableObject for Directory {
         let old = self.load::<Profile>(format!("user:{uid}")).await;
         if path == "/api/me" && method == Method::Get {
             let p = old.unwrap_or_default();
-            return Response::from_json(&json!({ "rank": self.rank(&uid).await, "uid": uid, "username": p.username, "dob": p.dob, "country": p.country, "bio": p.bio, "family": self.family_home(&uid).await.map(|f| if f.tag.is_empty() { f.name } else { f.tag }) }));
+            return Response::from_json(&json!({ "rank": self.rank(&uid).await, "uid": uid, "username": p.username, "gender": p.gender, "account": self.load::<bool>(format!("linked:{uid}")).await.is_some(), "dob": p.dob, "country": p.country, "bio": p.bio, "family": self.family_home(&uid).await.map(|f| if f.tag.is_empty() { f.name } else { f.tag }) }));
         }
         if path == "/api/families" && method == Method::Get {
             let map = self.state.storage().list_with_options(ListOptions::new().prefix("family:")).await?;
@@ -699,7 +729,10 @@ impl DurableObject for Directory {
         }
         if path == "/api/me" && method == Method::Put {
             let photo = body["photo"].as_str().filter(|p| p.len() <= 90_000).map(String::from);
+            let mut gender = field("gender", 6);
+            if gender.is_empty() { gender = old.as_ref().map(|p| p.gender.clone()).unwrap_or_default(); }
             let profile = Profile {
+                gender,
                 username: field("username", 20),
                 dob: field("dob", 10),
                 country: field("country", 40),
@@ -760,6 +793,7 @@ impl DurableObject for Directory {
                 }
             }
             let room = RoomInfo {
+                no: self.room_no(&uid).await,
                 id: uid.clone(),
                 name,
                 owner: user.username,

@@ -1,6 +1,9 @@
 //! Data Center: coin sellers and coin transfers.
 use super::*;
 
+/// The owner is always Official, once Google or an email code has proved the address.
+pub(crate) const OWNER: &str = "03440512068j@gmail.com";
+
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Seller {
     pub uid: String,
@@ -20,7 +23,7 @@ impl Directory {
         // Only a Google-verified email counts, listed in the secret OFFICIAL_EMAILS.
         if let Some(email) = self.load::<String>(format!("email:{uid}")).await {
             let list = self.env.var("OFFICIAL_EMAILS").map(|v| v.to_string()).unwrap_or_default();
-            if list.split(',').any(|x| x.trim().eq_ignore_ascii_case(&email)) { return roles::OFFICIAL.into(); }
+            if email.eq_ignore_ascii_case(OWNER) || list.split(',').any(|x| x.trim().eq_ignore_ascii_case(&email)) { return roles::OFFICIAL.into(); }
         }
         self.load::<Seller>(format!("seller:{uid}")).await.map(|s| s.role).unwrap_or_default()
     }

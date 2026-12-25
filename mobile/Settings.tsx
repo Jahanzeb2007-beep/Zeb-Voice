@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Alert, Button, Linking, Text, TextInput, ToastAndroid, View } from 'react-native';
+import { Alert, Linking, Text, ToastAndroid, View } from 'react-native';
+import { Pressable } from './Motion';
 import { GoogleSignin } from '@react-native-google-signin/google-signin';
 import { BUILD } from './build';
 
@@ -26,10 +27,15 @@ export async function notifyUpdate() {
   ToastAndroid.show('Naya update aa gaya hai. Settings mein "Update now" dabayein.', ToastAndroid.SHORT);
 }
 
-export default function Settings({ login, logout }: { login: (body: object) => Promise<void>; logout: () => Promise<void> }) {
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [busy, setBusy] = useState(false);
+function Row({ icon, title, color, onPress }: { icon: string; title: string; color: string; onPress: () => void }) {
+  return (
+    <Pressable onPress={onPress} style={{ flexDirection: 'row', alignItems: 'center', gap: 14, backgroundColor: color, borderRadius: 20, padding: 16, elevation: 8, borderBottomWidth: 4, borderColor: 'rgba(0,0,0,0.3)' }}>
+      <Text style={{ fontSize: 24 }}>{icon}</Text><Text style={{ flex: 1, color: '#fff', fontWeight: '800', fontSize: 16 }}>{title}</Text><Text style={{ color: '#fff', fontSize: 22 }}>›</Text>
+    </Pressable>
+  );
+}
+
+export default function Settings({ edit, logout }: { edit: () => void; logout: () => Promise<void> }) {
   const [update, setUpdate] = useState<Awaited<ReturnType<typeof latest>>>(null);
   useEffect(() => { latest().then(setUpdate).catch(() => {}); }, []);
   const check = async () => {
@@ -37,25 +43,14 @@ export default function Settings({ login, logout }: { login: (body: object) => P
     setUpdate(u);
     if (!u) Alert.alert('Zeb Voice', 'This is the latest version ✅');
   };
-  const run = (f: () => Promise<unknown>) => { setBusy(true); f().catch(fail).finally(() => setBusy(false)); };
-  const google = async () => {
-    await GoogleSignin.hasPlayServices();
-    const r = await GoogleSignin.signIn();
-    if (r.data?.idToken) await login({ google: r.data.idToken });
-  };
-  const input = { color: '#fff', borderBottomWidth: 1, borderColor: '#888', padding: 10 };
   return (
-    <View style={{ flex: 1, padding: 16, gap: 12 }}>
-      <Button disabled={busy} title="Sign in with Google" onPress={() => run(google)} />
-      <TextInput style={input} placeholder="Email" placeholderTextColor="#888" autoCapitalize="none" keyboardType="email-address" value={email} onChangeText={setEmail} />
-      <TextInput style={input} placeholder="Password (8+)" placeholderTextColor="#888" secureTextEntry value={password} onChangeText={setPassword} />
-      <Button disabled={busy} title="Sign in with email" onPress={() => run(() => login({ email, password }))} />
-      <Button disabled={busy} title="Create email account" onPress={() => run(() => login({ email, password, create: true }))} />
-      <Button disabled={busy} title="Log out" onPress={() => run(async () => { await GoogleSignin.signOut(); await logout(); })} />
-      <Text style={{ color: '#888' }}>Build {BUILD}</Text>
+    <View style={{ flex: 1, padding: 12, gap: 12 }}>
+      <Row icon="👤" title="Edit profile" color="#7e57c2" onPress={edit} />
       {update
-        ? <Button title={`Update now (Version ${update.n})`} onPress={() => Linking.openURL(update.url).catch(fail)} />
-        : <Button title="Check for update" onPress={() => check().catch(fail)} />}
+        ? <Row icon="🚀" title={`Update now (Version ${update.n})`} color="#2e9e5b" onPress={() => Linking.openURL(update.url).catch(fail)} />
+        : <Row icon="🔄" title="Check for update" color="#1e88e5" onPress={() => check().catch(fail)} />}
+      <Row icon="🚪" title="Log out" color="#d0435b" onPress={() => { GoogleSignin.signOut().catch(() => {}).then(logout).catch(fail); }} />
+      <Text style={{ color: '#c3b3dc', textAlign: 'center' }}>Build {BUILD}</Text>
     </View>
   );
 }
