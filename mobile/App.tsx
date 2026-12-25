@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Alert, BackHandler, FlatList, Image, ImageBackground, Modal, PermissionsAndroid, ScrollView, StatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Nav, Pressable, Reveal, Sparkles } from './Motion';
 import * as SecureStore from 'expo-secure-store';
+import Settings, { checkUpdate } from './Settings';
 import * as ImagePicker from 'expo-image-picker';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { mediaDevices, MediaStream, RTCPeerConnection } from 'react-native-webrtc';
@@ -84,6 +85,14 @@ export default function App() {
       if (!profile.username) setTab('Edit');
     })().catch(fail);
   }, []);
+  useEffect(() => { checkUpdate().catch(() => {}); }, []);
+  const session = async (t: string) => {
+    await SecureStore.setItemAsync('token', t);
+    const profile = await api('/api/me', t);
+    setMe(profile); setToken(t); setTab(profile.username ? 'Profile' : 'Edit');
+  };
+  const login = async (body: object) => session((await api('/api/login', '', 'POST', { ...body, guest: token })).token);
+  const logout = async () => session((await api('/api/register', '', 'POST')).token);
   useEffect(() => { if (token && !room) load(); }, [token, room, tab]);
   useEffect(() => { if (token && tab === 'Profile') api('/api/me', token).then(setMe).catch(fail); }, [tab]);
 
@@ -192,6 +201,8 @@ export default function App() {
         </View>
       ) : tab === 'Coins' ? (
         <Recharge request={(path, method, body) => api(path, token, method, body)} onBack={() => setTab('Profile')} />
+      ) : tab === 'Settings' ? (
+        <Settings login={login} logout={logout} />
       ) : tab === 'Data Center' ? (
         <DataCenter request={(path, method, body) => api(path, token, method, body)} />
       ) : tab === 'Reward' ? (

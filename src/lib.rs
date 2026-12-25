@@ -11,6 +11,7 @@ const MAX_PEOPLE: usize = 100;
 mod family;
 mod store;
 mod recharge;
+mod auth;
 mod roles;
 mod data;
 // Free daily exchange rates (the app shows the credit they ask for).
@@ -441,12 +442,12 @@ impl Directory {
 
     async fn coins(&self, uid: &str) -> u64 {
         if roles::endless(&self.role(uid).await) { return roles::ENDLESS; }
-        self.load(format!("coins:{uid}")).await.unwrap_or(START_COINS)
+        self.load(format!("coins2:{uid}")).await.unwrap_or(START_COINS)
     }
 
     async fn set_coins(&self, uid: &str, left: u64) -> Result<()> {
         if roles::endless(&self.role(uid).await) { return Ok(()); }
-        self.write(format!("coins:{uid}"), &left).await
+        self.write(format!("coins2:{uid}"), &left).await
     }
 
     // The VIP system will write "svip:{uid}" (1-3); those frames then unlock by themselves.
@@ -569,6 +570,10 @@ impl DurableObject for Directory {
                 }
             }
             return Response::from_json(&worn);
+        }
+        if path == "/api/login" && method == Method::Post {
+            let body: Value = req.json().await?;
+            return self.login(body).await;
         }
         if path == "/api/register" && method == Method::Post {
             return Response::from_json(&json!({ "token": uuid::Uuid::new_v4().to_string() }));
