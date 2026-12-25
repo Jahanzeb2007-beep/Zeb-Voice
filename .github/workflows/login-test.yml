@@ -1,0 +1,63 @@
+name: Login Test
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/setup-node@v6
+        with: { node-version: 22 }
+      - name: Check the live server
+        env:
+          APP_URL: https://zeb-voice.03440512068j.workers.dev
+          TEST_EMAIL: ${{ secrets.TEST_EMAIL }}
+          TEST_PASSWORD: ${{ secrets.TEST_PASSWORD }}
+        run: |
+          cat > test.mjs <<'X'
+          const url = process.env.APP_URL;
+          let failed = 0;
+          const check = (ok, name) => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}`); if (!ok) failed++; };
+          const call = async (path, token = '', body) => {
+            const r = await fetch(url + path, { method: body ? 'POST' : 'GET', headers: { Authorization: `Bearer ${token}` }, body: body && JSON.stringify(body) });
+            return { status: r.status, data: await r.json().catch(() => ({})) };
+          };
+          const join = (room, token) => new Promise((done) => {
+            const ws = new WebSocket(`${url.replace('https', 'wss')}/ws?room=${encodeURIComponent(room)}&name=Test${token ? `&token=${token}` : ''}`);
+            const end = (ok) => { clearTimeout(t); ws.close(); done(ok); };
+            const t = setTimeout(() => end(false), 10000);
+            ws.onmessage = () => end(true);
+            ws.onerror = () => end(false);
+          });
+
+          const guest = (await call('/api/register', '', {})).data.token;
+          check(!!guest, 'Server gives a guest token');
+          const me = (await call('/api/me', guest)).data;
+          check(me.account === false, 'Server reports login state (account field)');
+          const bad = await call('/api/login', '', { google: 'wrong-token', guest });
+          check(bad.status === 401, 'Google login route answers and rejects a fake token');
+
+          let token = guest;
+          const { TEST_EMAIL: email, TEST_PASSWORD: password } = process.env;
+          if (email && password) {
+            const r = await call('/api/login', '', { email, password });
+            check(!!r.data.token, `Email login works (${r.data.error || 'ok'})`);
+            if (r.data.token) {
+              token = r.data.token;
+              const p = (await call('/api/me', token)).data;
+              check(p.account === true, 'Logged-in account is saved');
+              check(p.rank === 'official', `Official email has the official rank (got: ${p.rank || 'none'})`);
+            }
+          } else console.log('SKIP  Official account: secrets TEST_EMAIL and TEST_PASSWORD are not set');
+
+          const clubs = (await call('/api/clubs')).data;
+          check(Array.isArray(clubs) && clubs.length > 0, 'Club list loads');
+          const rooms = (await call('/api/rooms')).data;
+          check(Array.isArray(rooms), 'Room list loads');
+          const ids = [...new Set(['786', ...(clubs.filter?.((c) => c.active).map((c) => c.id) ?? []), ...(rooms.slice?.(0, 3).map((r) => r.id) ?? [])])];
+          for (const id of ids) check(await join(id, token), `Can enter room ${id}`);
+
+          console.log('NOTE  Real Google sign-in cannot be automated; check it once on a phone.');
+          process.exit(failed ? 1 : 0);
+          X
+          node test.mjs
