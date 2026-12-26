@@ -1307,12 +1307,21 @@ impl DurableObject for Directory {
         }
         if path == "/api/club/role" && method == Method::Post {
             let (who, role) = (field("uid", 24), field("role", 8));
-            let key = format!("clubroles:{uid}");
+            // The room Owner works on his own room. A Deputy Owner may only add or remove admins.
+            let mut room = field("room", 30);
+            if room.is_empty() { room = uid.clone(); }
+            let key = format!("clubroles:{room}");
             let mut roles_: std::collections::BTreeMap<String, String> = self.load(key.clone()).await.unwrap_or_default();
+            if room != uid {
+                let theirs = self.crole(&room, &who).await;
+                if self.crole(&room, &uid).await != "deputy" || !(role == "admin" || role == "none") || theirs == "owner" || theirs == "deputy" {
+                    return fail("You cannot change this role", 403);
+                }
+            }
             roles_.remove(&who);
             if role != "none" {
                 if who == uid || self.load::<Profile>(format!("user:{who}")).await.is_none() { return fail("Choose another user", 400); }
-                let level = clubs::level(self.load(format!("clubxp:{uid}")).await.unwrap_or(0));
+                let level = clubs::level(self.load(format!("clubxp:{room}")).await.unwrap_or(0));
                 let admins = roles_.values().filter(|r| *r == "admin").count();
                 if let Err(e) = clubs::can_appoint(&role, level, admins, roles_.values().any(|r| r == "deputy")) { return fail(e, 400); }
                 roles_.insert(who, role);

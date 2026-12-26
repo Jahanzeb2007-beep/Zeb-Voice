@@ -21,12 +21,12 @@ export function Medals({ list }: { list: string[] }) {
 export const ROOM_ROLES: Record<string, string> = { owner: '👑 Room Owner', deputy: '⭐ Deputy Owner', admin: '🛡 Admin' };
 
 type CardProps = { uid: string; photo: { uri: string }; frame?: string; self: boolean; load: () => Promise<any>; close: () => void; follow: () => Promise<{ following: boolean; followers: number }>;
-  gift?: () => void; mention: (name: string) => void; leave: () => void; report: (reason: string) => Promise<unknown>; drop?: () => void; setRole?: (role: string) => Promise<unknown>; makeOfficial: (remove: boolean) => Promise<unknown> };
+  gift?: () => void; mention: (name: string) => void; leave: () => void; report: (reason: string) => Promise<unknown>; drop?: () => void; setRole?: (role: string) => Promise<unknown>; deputy?: boolean; makeOfficial: (remove: boolean) => Promise<unknown> };
 
 const REASONS = ['Gaali / abuse', 'Harassment', 'Spam', 'Fraud / scam', 'Ganda content', 'Fake profile'];
 export const nextUpdate = () => Alert.alert('Messages', 'Next update mein aayega.');
 
-export function ProfileCard({ uid, photo, frame, self, load, close, follow, gift, mention, leave, report, drop, setRole, makeOfficial }: CardProps) {
+export function ProfileCard({ uid, photo, frame, self, load, close, follow, gift, mention, leave, report, drop, setRole, deputy, makeOfficial }: CardProps) {
   const [p, setP] = useState<any>();
   const [menu, setMenu] = useState<'' | 'dots' | 'report' | 'manage'>('');
   const fail = (e: any) => Alert.alert('Problem', e.message);
@@ -70,7 +70,7 @@ export function ProfileCard({ uid, photo, frame, self, load, close, follow, gift
             </>}
             {menu === 'manage' && <>
               {drop && item('Remove from mic', drop)}
-              {setRole && [['admin', 'Make admin'], ['deputy', 'Make Deputy Owner'], ['none', 'Remove role']].map(([role, title]) =>
+              {setRole && [['admin', 'Make admin'], ['deputy', 'Make Deputy Owner'], ['none', 'Remove role']].filter(([role]) => !deputy || role !== 'deputy').map(([role, title]) =>
                 item(title, () => setRole(role).then(() => { close(); Alert.alert('Zeb Voice', 'Done ✅'); }).catch(fail)))}
               {boss && item(p.rank === 'official' ? 'Remove Official' : 'Make Official', () => makeOfficial(p.rank === 'official').then(close).catch(fail))}
             </>}
