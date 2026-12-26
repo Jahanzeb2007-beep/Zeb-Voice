@@ -96,7 +96,7 @@ export function BagTop({ bag, banner, grab, go }: { bag: BagInfo; banner: Banner
   return (
     <View style={{ gap: 4, marginTop: 6 }}>
       {banner && <Marquee key={`${banner.kind}${banner.room}`} onPress={banner.room ? () => go(banner.room) : undefined}
-        text={banner.kind === 'burst' ? '💥 A lucky bag just burst!' : `🎒 ${m}M lucky bag in room ${banner.room.slice(0, 6)}. Tap to join`} />}
+        text={banner.kind === 'burst' ? '💥 A lucky bag just burst!' : `🎒 ${m}M lucky bag dropped in a room. Tap to join`} />}
       {bag && left > 0 && <>
         <Marquee key={bag.until} text={`🎒 ${bag.name} dropped a ${bag.amount / 1e6}M lucky bag!`} />
         <Pressable style={[s.banner, { alignSelf: 'center' }]} onPress={() => { grab(); setTaken(bag.until); }}>

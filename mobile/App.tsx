@@ -24,7 +24,7 @@ import { LAYOUTS, LAYOUT_BASE } from './layouts';
 import InCallManager from 'react-native-incall-manager';
 import { Page, soon } from './screens';
 import { C } from './theme';
-import { Club, Clubs, RoomNumber, RoomSearch, RANK } from './Clubs';
+import { Club, Clubs, CLUB_PIC, clubName, enter, RoomNumber, RoomSearch, RANK } from './Clubs';
 import { FireSeat } from './LuxeFx';
 import { Luxe, TopCards } from './LuxeCards';
 import { BOOST, levels, lowData, MIC } from './voice';
@@ -58,6 +58,8 @@ async function pickImage() {
 }
 const fail = (e: any) => Alert.alert('Problem', String(e.message || e));
 const picture = (kind: 'avatar' | 'cover', id: string) => ({ uri: `${URL_}/api/${kind}/${id}?v=${imageNo(id)}` });
+// Official and CS rooms have their own fixed picture; other rooms use the uploaded cover.
+const roomPic = (id: string) => CLUB_PIC[id] ?? picture('cover', id);
 
 function Button({ title, onPress }: { title: string; onPress: () => void }) {
   return <Pressable style={s.button} onPress={onPress}><Text style={s.bold}>{title}</Text></Pressable>;
@@ -176,26 +178,32 @@ export default function App() {
             <Pressable onPress={() => setTab('Search')}><Text style={s.icon}>🔍</Text></Pressable>
           </View>
           <TopCards open={setTab} />
-          {sub === 'Popular' && <Clubs request={(path) => api(path, token)} open={openClub} />}
           <View style={s.bar}>
             {['Recent', 'Following', 'Popular', 'Events'].map((n) => (
               <Pressable key={n} style={s.sub} onPress={() => setSub(n)}><Text style={sub === n ? s.active : s.dim}>{n}</Text></Pressable>
             ))}
           </View>
           {sub === 'Following' || sub === 'Events' ? <Page name={sub} /> : (
-          <FlatList
-            data={(sub === 'Popular' ? [...rooms].sort((x, y) => y.count - x.count) : rooms).filter((r) => r.id.length > 3)} numColumns={3} keyExtractor={(r) => r.id} refreshing={false} onRefresh={() => { newImages(true); load(true); }}
-            ListEmptyComponent={<Text style={s.dim}>No rooms yet. Pull down to refresh.</Text>}
-            renderItem={({ item }) => (
-              <Luxe colors={['#4a1d63', '#2a1745', '#140b26']} style={s.roomTile} onPress={() => (me.username ? setRoom(item) : setTab('Edit'))}>
-                <ImageBackground style={[s.fill, { alignSelf: 'stretch' }]} source={picture('cover', item.id)}>
-                  <Text style={s.tag}>🎙 {item.count}</Text>
-                  <Text style={s.tag} numberOfLines={1}>{FLAGS[item.country || ''] || '🌍'} {item.name}</Text>
-                  {!!item.no && <Text style={s.tag}>ID {item.no}</Text>}
-                </ImageBackground>
-              </Luxe>
-            )}
-          />)}
+          <Clubs request={(path) => api(path, token)}>{(clubs) => {
+            // Popular: Official first, then CS rooms and user rooms together, busiest first.
+            const mine = rooms.filter((r) => r.id.length > 3);
+            const cards = [...(sub === 'Popular' ? clubs : []).map((c) => ({ id: c.id, name: clubName(c), count: c.count, country: c.id === '786' ? 'Pakistan' : c.country, club: c })), ...mine.map((r) => ({ ...r, club: undefined }))];
+            if (sub === 'Popular') cards.sort((x, y) => Number(y.id === '786') - Number(x.id === '786') || y.count - x.count);
+            return (
+              <FlatList
+                data={cards} numColumns={3} keyExtractor={(r) => r.id} refreshing={false} onRefresh={() => { newImages(true); load(true); }}
+                ListEmptyComponent={<Text style={s.dim}>No rooms yet. Pull down to refresh.</Text>}
+                renderItem={({ item }) => (
+                  <Luxe colors={['#4a1d63', '#2a1745', '#140b26']} style={s.roomTile} onPress={() => (item.club ? enter(item.club, clubs, openClub) : me.username ? setRoom(item as Room) : setTab('Edit'))}>
+                    <ImageBackground style={[s.fill, { alignSelf: 'stretch' }]} resizeMode={item.club && item.id !== '786' && item.id !== '100' ? 'stretch' : 'cover'} source={roomPic(item.id)}>
+                      <Text style={s.tag}>{item.club && !item.club.active ? '🔒 Jald' : `🎙 ${item.count}`}</Text>
+                      <Text style={s.tag} numberOfLines={1}>{FLAGS[item.country || ''] || '🌍'} {item.name}</Text>
+                    </ImageBackground>
+                  </Luxe>
+                )}
+              />
+            );
+          }}</Clubs>)}
           <Pressable style={s.floating} onPress={() => myRoom().catch(fail)}><Text style={s.bold}>🎙 Your room</Text></Pressable>
         </View>
       ) : tab === 'Profile' ? (
@@ -252,7 +260,7 @@ export default function App() {
       ) : tab === 'Reward' ? (
         <Tasks request={(path, method, body) => api(path, token, method, body)} />
       ) : tab === 'Explore' ? (
-        <Explore load={() => api('/api/rooms', token)} cover={(id) => picture('cover', id)} open={(r) => (me.username ? setRoom(r as Room) : setTab('Edit'))} />
+        <Explore load={() => api('/api/rooms', token)} cover={roomPic} open={(r) => (me.username ? setRoom(r as Room) : setTab('Edit'))} />
       ) : tab === 'Family' ? (
         <FamilyScreen
           uid={me.username ? me.uid || '' : ''}
@@ -290,7 +298,7 @@ export default function App() {
           <RoomScreen key={room.id} update={update} onMin={() => setMin(true)} onGo={(id) => setRoom({ id, name: 'Room', owner: '', count: 0 })} room={room} token={token} owner={room.id === me.uid} onExit={() => setRoom(null)} />
         </View>
       )}
-      {room && min && <Pressable style={s.bubble} onPress={() => setMin(false)}><Image style={s.avatar} source={picture('cover', room.id)} /></Pressable>}
+      {room && min && <Pressable style={s.bubble} onPress={() => setMin(false)}><Image style={s.avatar} source={roomPic(room.id)} /></Pressable>}
     </View>
   );
 }
@@ -492,7 +500,7 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
         <Image source={layout.image} style={{ position: 'absolute', top: 0, left: shift - artWidth, width: artWidth, height: artHeight, transform: [{ scaleX: -1 }] }} resizeMode="stretch" />
         <Image source={layout.image} style={{ position: 'absolute', top: 0, left: shift, width: artWidth, height: artHeight }} resizeMode="stretch" />
         <View style={s.header}>
-          <Pressable onPress={() => setAbout(true)}><Image style={s.cover} source={picture('cover', info.id)} /></Pressable>
+          <Pressable onPress={() => setAbout(true)}><Image style={s.cover} source={roomPic(info.id)} /></Pressable>
           <View style={{ flex: 1 }}>
             <Text style={s.bold} numberOfLines={1}>{FLAGS[info.country || ''] || '🌍'} {info.name}</Text>
             {info.id.length === 3 ? <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}><RoomNumber id={info.id} size={18} /><Text style={s.dim}>👥 {people.length}</Text></View> : <Text style={s.dim}>ID {info.no || '…'}  👥 {people.length}</Text>}
@@ -594,7 +602,7 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
           <Modal transparent animationType="slide" onRequestClose={() => setAbout(false)}>
             <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.5)' }} onPress={() => setAbout(false)} />
             <View style={[s.sheet, { alignItems: 'center', gap: 6 }]}>
-              <Image style={{ width: 96, height: 96, borderRadius: 24, borderWidth: 3, borderColor: '#ffd36b' }} source={picture('cover', info.id)} />
+              <Image style={{ width: 96, height: 96, borderRadius: 24, borderWidth: 3, borderColor: '#ffd36b' }} source={roomPic(info.id)} />
               <Text style={s.heading}>{info.name}</Text>
               <Text style={s.text}>Room ID {info.no || info.id.slice(0, 6)} · {info.country || '🌍'} · Level {club?.level || 1}</Text>
               <Button title="👑 Owner profile" onPress={() => { setAbout(false); setWho(info.id); }} />
@@ -608,7 +616,7 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
         {edit && (
           <ScrollView style={{ marginTop: 80 }} contentContainerStyle={s.sheet}>
             <Text style={s.heading}>Edit room</Text>
-            <Field placeholder="Room name" value={edit.name} onChangeText={(name) => setEdit({ ...edit, name })} />
+            <Field placeholder="Room name (max 24)" value={edit.name} onChangeText={(name) => setEdit({ ...edit, name: Array.from(name).slice(0, 24).join('') })} />
             <Button title={edit.image ? 'Room image selected ✓' : 'Upload room image'} onPress={() => pickImage().then((image) => image && setEdit({ ...edit, image })).catch(fail)} />
             <Text style={s.text}>Seat designs (8 mics)</Text>
             <View style={s.wrap}>

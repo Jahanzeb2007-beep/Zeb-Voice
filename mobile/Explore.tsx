@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
-import { Image, Pressable, ScrollView, Text, View } from 'react-native';
+import { Image, ImageSourcePropType, Pressable, ScrollView, Text, View } from 'react-native';
 
 type Live = { id: string; name: string; owner: string; count: number; pk_until?: number };
 
 // Live rooms: a PK medal when a PK is on, otherwise Audio.
-export function Explore({ load, cover, open }: { load: () => Promise<Live[]>; cover: (id: string) => { uri: string }; open: (room: Live) => void }) {
+export function Explore({ load, cover, open }: { load: () => Promise<Live[]>; cover: (id: string) => ImageSourcePropType; open: (room: Live) => void }) {
   const [rooms, setRooms] = useState<Live[]>();
   useEffect(() => {
     const run = () => { load().then(setRooms).catch(() => setRooms((old) => old || [])); };
@@ -27,9 +27,9 @@ export function Explore({ load, cover, open }: { load: () => Promise<Live[]>; co
               ? <><Text style={[white, { backgroundColor: '#e53950', paddingHorizontal: 8, paddingVertical: 3 }]}>⚔️ P</Text><Text style={[white, { backgroundColor: '#1e88e5', paddingHorizontal: 8, paddingVertical: 3 }]}>K 🏅</Text></>
               : <Text style={[white, { backgroundColor: '#1f9d6b', paddingHorizontal: 8, paddingVertical: 3 }]}>🎙 Audio</Text>}
           </View>
+          <Text style={[white, { position: 'absolute', top: 6, right: 6, backgroundColor: 'rgba(0,0,0,0.5)', borderRadius: 10, paddingHorizontal: 6 }]}>👥 {r.count}</Text>
           <View style={{ padding: 8 }}>
             <Text numberOfLines={1} style={white}>{r.name}</Text>
-            <Text style={{ color: '#c3b3dc' }}>👥 {r.count}</Text>
           </View>
         </Pressable>
       ))}

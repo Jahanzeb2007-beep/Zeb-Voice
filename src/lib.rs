@@ -1419,9 +1419,9 @@ impl DurableObject for Directory {
         if path == "/api/rooms" && method == Method::Post {
             let Some(user) = old else { return fail("Save your profile first", 400) };
             let prev = self.load::<RoomInfo>(format!("room:{uid}")).await.unwrap_or_default();
-            let mut name = field("name", 30);
+            let mut name = field("name", 24);
             if name.is_empty() {
-                name = if prev.name.is_empty() { format!("{}'s room", user.username) } else { prev.name };
+                name = if prev.name.is_empty() { cut(&format!("{}'s room", user.username), 24) } else { prev.name };
             }
             let seats = body["seats"].as_u64().map(|n| n as u8).filter(|n| [3, 5, 8].contains(n));
             // 0-3 are free; 4 and above are bought themes t1..t16.
