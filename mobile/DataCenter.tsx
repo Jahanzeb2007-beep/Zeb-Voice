@@ -17,6 +17,24 @@ function Field(p: React.ComponentProps<typeof TextInput>) {
   return <TextInput style={s.input} placeholderTextColor={C.dim} autoCapitalize="none" {...p} />;
 }
 
+function Reports({ request }: { request: (path: string, method?: string, body?: object) => Promise<any> }) {
+  const [list, setList] = useState<{ at: number; uid: string; name: string; from: string; by: string; reason: string }[]>([]);
+  const fail = (e: any) => Alert.alert('Problem', e.message);
+  useEffect(() => { request('/api/reports').then(setList).catch(fail); }, []);
+  return (
+    <View style={s.card}>
+      <Text style={s.gold}>Reports ({list.length})</Text>
+      {list.map((r) => (
+        <View key={`${r.uid}${r.from}`} style={{ paddingVertical: 8 }}>
+          <Text selectable style={s.big}>{r.name} · {r.reason}</Text>
+          <Text selectable style={s.dim}>ID: {r.uid} · by {r.by} · {new Date(r.at).toLocaleDateString()}</Text>
+          <Pressable style={s.button} onPress={() => request('/api/reports', 'POST', { uid: r.uid, from: r.from }).then(setList).catch(fail)}><Text style={s.big}>Done</Text></Pressable>
+        </View>
+      ))}
+    </View>
+  );
+}
+
 export function DataCenter({ request }: { request: (path: string, method?: string, body?: object) => Promise<any> }) {
   const [who, setWho] = useState('');
   const [badge, setBadge] = useState('vip1');
@@ -43,6 +61,8 @@ export function DataCenter({ request }: { request: (path: string, method?: strin
         <Text style={s.big}>💼 Sale stock: {data.role === 'seller' ? num(data.coins) : 'Unlimited'}</Text>
         <Text style={s.big}>🎁 Gift wallet: {num(data.wallet)}</Text>
       </View>
+
+      {(data.owner || official) && <Reports request={request} />}
 
       {data.owner && (
         <View style={s.card}>

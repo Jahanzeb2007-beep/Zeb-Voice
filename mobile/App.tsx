@@ -44,7 +44,7 @@ type Room = { id: string; name: string; owner: string; count: number; no?: strin
 type Seat = { crole?: string; rank?: string; name: string; uid: string | null; sid: string | null } | null;
 type Member = { crole?: string; rank?: string; id: string; name: string; uid: string | null };
 type Profile = { rank?: string; uid?: string; username?: string; dob?: string; country?: string; bio?: string; family?: string; gender?: string; account?: boolean; code?: string; ip?: string; email?: string };
-type Line = { rank?: string; key: number; name: string; uid: string | null; text: string };
+type Line = { mine?: boolean; rank?: string; key: number; name: string; uid: string | null; text: string };
 
 async function api(path: string, token: string, method = 'GET', body?: object) {
   const res = await fetch(URL_ + path, { method, headers: { Authorization: `Bearer ${token}` }, body: body && JSON.stringify(body) });
@@ -329,6 +329,13 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
   const [banner, setBanner] = useState<{ room: string; amount: string; kind?: string } | null>(null);
   const [queue, setQueue] = useState<{ key: number; gift: Gift; to: Spot | null }[]>([]);
   const [typing, setTyping] = useState(false);
+  const [atUser, setAtUser] = useState<{ uid: string; name: string } | null>(null);
+  const [giftOnly, setGiftOnly] = useState(false);
+  const [pop, setPop] = useState<{ uid: string; x: number; y: number; following?: boolean } | null>(null);
+  const openPop = (uid: string) => {
+    spotOf(uid, (to) => setPop({ uid, x: to?.x || 100, y: to?.y || 200 }));
+    api(`/api/profile/${uid}?room=${room.id}`, token).then((p: { following: boolean }) => setPop((old) => (old?.uid === uid ? { ...old, following: p.following } : old))).catch(() => {});
+  };
   const rootRef = useRef<React.ComponentRef<typeof View>>(null);
   const seatRefs = useRef<(React.ComponentRef<typeof View> | null)[]>([]);
   const seatsNow = useRef<Seat[]>([]);
@@ -396,7 +403,12 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
       if (m.t === 'club') return setClub(m);
       if (m.t === 'dropped') { stop(); return add('System', null, 'You were removed from the mic.'); }
       if (m.t === 'micinvite') { setCalled(m); return void setTimeout(() => setCalled(null), 5000); }
-      if (m.t === 'chat') return add(m.name, null, m.text, m.rank);
+      if (m.t === 'chat') {
+        const mine = !!m.at && m.at === read<Profile>('me', {}).uid;
+        add(mine ? `📣 ${m.name} ne aap ko message kiya` : m.name, m.uid || null, mine ? `\n${m.text}` : m.text, m.rank);
+        if (mine) setLines((old) => old.map((x, i) => (i === old.length - 1 ? { ...x, mine: true } : x)));
+        return;
+      }
       if (m.t === 'pk') { setAsk(''); setNote(''); return setPk({ team: m.team, red: m.red, blue: m.blue, mine: m.mine, theirs: m.theirs, until: Date.now() + m.left }); }
       if (m.t === 'pkask') return setAsk(m.from);
       if (m.t === 'bag') return setBag({ name: m.name, amount: m.amount, until: Date.now() + (m.left ?? 44000) });
@@ -452,7 +464,7 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
     const track = live.current.mic?.getAudioTracks()[0];
     if (track) { track.enabled = !track.enabled; setMuted(!track.enabled); }
   };
-  const say = () => { if (text.trim()) call('chat', { text }).catch(fail); setText(''); };
+  const say = () => { if (text.trim()) call('chat', { text, at: atUser && text.startsWith(`@${atUser.name}`) ? atUser.uid : '' }).catch(fail); setText(''); setAtUser(null); };
   const saveRoom = async () => {
     await api('/api/rooms', token, 'POST', edit!);
     if (edit!.image) imageChanged(room.id);
@@ -477,7 +489,7 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
     const face = seat?.uid && worn[seat.uid] ? <Avatar source={picture('avatar', seat.uid)} size={32} frame={worn[seat.uid]} />
       : <View style={[s.circle, !seat && { borderWidth: 0, backgroundColor: 'transparent' }]}>{seat?.uid ? <Image style={s.avatar} source={picture('avatar', seat.uid)} /> : <Text style={s.heart}>{seat ? '🎙' : locks.includes(i) ? '🔒' : ''}</Text>}</View>;
     return (
-      <Pressable key={i} style={[s.seat, teams && { borderRadius: 14, backgroundColor: i < 4 ? 'rgba(229,57,80,0.45)' : 'rgba(30,136,229,0.45)' }, place]} onPress={() => live.current.seat === i ? take(i).catch(fail) : seat?.uid ? setWho(seat.uid) : setPick(i)}>
+      <Pressable key={i} style={[s.seat, teams && { borderRadius: 14, backgroundColor: i < 4 ? 'rgba(229,57,80,0.45)' : 'rgba(30,136,229,0.45)' }, place]} onPress={() => live.current.seat === i && myUid ? openPop(myUid) : seat?.uid ? openPop(seat.uid) : setPick(i)}>
         <View ref={(v) => { seatRefs.current[i] = v; }} collapsable={false} style={{ transform: [{ scale: 0.72 }], marginVertical: -7 }}>{!seat ? face : <FireSeat talking={!!seat.sid && talking.split(',').includes(seat.sid)}>{face}</FireSeat>}</View>
         <Name rank={seat?.rank} style={s.seatName} lines={1}>{seat?.name || `No. ${i + 1}`}</Name>
         {!!seat?.crole && <Text style={s.role}>{ROOM_ROLES[seat.crole]}</Text>}
@@ -526,7 +538,7 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
         <ScrollView style={{ flex: 1 }}>
           {lines.map((line) => (
             <Reveal key={line.key}>
-            <View style={s.line}>
+            <View style={[s.line, line.mine && { borderWidth: 2, borderColor: '#ffd36b', backgroundColor: 'rgba(179,36,107,0.6)' }]}>
               {line.uid && <Pressable onPress={() => setWho(line.uid!)}><Image style={s.small} source={picture('avatar', line.uid)} /></Pressable>}
               <Text style={[s.text, { flexShrink: 1 }]}><Name rank={line.rank} style={s.name}>{`${RANK[line.rank || '']?.icon || ''}${line.name}  `}</Name>{line.text}</Text>
             </View>
@@ -534,16 +546,26 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
           ))}
         </ScrollView>
         {emoji && <View style={s.panel}><Text style={s.active}>Emojis</Text><Text style={s.dim}>Coming soon</Text></View>}
-        {who !== '' && <ProfileCard key={who} uid={who} photo={picture('avatar', who)} load={() => api(`/api/profile/${who}?room=${room.id}`, token)} close={() => setWho('')} follow={() => api('/api/follow', token, 'POST', { uid: who })}
-          gift={who !== myUid && people.some((p) => p.uid === who) ? () => { setGiftTo(who); setGifts(true); setWho(''); } : undefined}
+        {pop && (
+          <Pressable style={[StyleSheet.absoluteFill, { zIndex: 25, elevation: 25 }]} onPress={() => setPop(null)}>
+            <View style={{ position: 'absolute', top: pop.y + 45, left: Math.max(8, Math.min(size.width - 188, pop.x - 90)), width: 180, backgroundColor: '#0d0a26', borderRadius: 16, padding: 6 }}>
+              <Pressable style={{ padding: 12 }} onPress={() => { setWho(pop.uid); setPop(null); }}><Text style={s.bold}>👤 View profile</Text></Pressable>
+              {pop.uid === myUid
+                ? <Pressable style={{ padding: 12 }} onPress={onExit}><Text style={[s.bold, { color: '#ff6b81' }]}>🚪 Leave</Text></Pressable>
+                : <Pressable style={{ padding: 12 }} onPress={() => { const uid = pop.uid; setPop(null); api('/api/follow', token, 'POST', { uid }).then((r: { following: boolean }) => Alert.alert('Zeb Voice', r.following ? 'Follow ho gaya ✅' : 'Unfollow ho gaya')).catch(fail); }}><Text style={s.bold}>{pop.following ? '✓ Unfollow' : '➕ Follow'}</Text></Pressable>}
+            </View>
+          </Pressable>
+        )}
+        {who !== '' && <ProfileCard key={who} uid={who} photo={picture('avatar', who)} frame={worn[who]} self={who === myUid} leave={onExit} report={(reason) => api('/api/report', token, 'POST', { uid: who, reason })} mention={(name) => { setAtUser({ uid: who, name }); setText(`@${name} `); setWho(''); setTyping(true); }} load={() => api(`/api/profile/${who}?room=${room.id}`, token)} close={() => setWho('')} follow={() => api('/api/follow', token, 'POST', { uid: who })}
+          gift={who !== myUid && people.some((p) => p.uid === who) ? () => { setGiftTo(who); setGiftOnly(true); setGifts(true); setWho(''); } : undefined}
           drop={seats.some((x) => x?.uid === who) && (POWER[myRole] || 0) > (POWER[people.find((p) => p.uid === who)?.crole || ''] || 0) ? () => { call('drop', { uid: who }).catch(fail); setWho(''); } : undefined}
           setRole={owner && who !== room.id ? (role) => api('/api/club/role', token, 'POST', { uid: who, role }).then(() => call('roles')) : undefined} makeOfficial={(remove) => api('/api/official', token, 'POST', { uid: who, remove })} />}
-        {gifts && <Pressable style={[StyleSheet.absoluteFill, { zIndex: 20, elevation: 20 }]} onPress={() => setGifts(false)} />}
-        {gifts && <View style={{ position: 'absolute', left: 0, right: 0, bottom: 0, zIndex: 21, elevation: 21 }}><GiftPanel balance={balance} key={giftTo} first={giftTo} people={people.filter((p) => p.uid !== myUid)} photo={(uid) => picture('avatar', uid)} close={() => setGifts(false)} send={(gift, to) => { setGifts(false); (async () => { for (const uid of to) await call('gift', { gift, to: uid, n: 1 }); })().then(loadBalance).catch(fail); }} /></View>}
+        {gifts && <Pressable style={[StyleSheet.absoluteFill, { zIndex: 20, elevation: 20 }]} onPress={() => { setGifts(false); setGiftOnly(false); setGiftTo(''); }} />}
+        {gifts && <View style={{ position: 'absolute', left: 0, right: 0, bottom: 0, zIndex: 21, elevation: 21 }}><GiftPanel balance={balance} key={giftTo} first={giftTo} people={people.filter((p) => p.uid !== myUid && (!giftOnly || p.uid === giftTo))} photo={(uid) => picture('avatar', uid)} close={() => { setGifts(false); setGiftOnly(false); setGiftTo(''); }} send={(gift, to) => { setGifts(false); setGiftOnly(false); setGiftTo(''); (async () => { for (const uid of to) await call('gift', { gift, to: uid, n: 1 }); })().then(loadBalance).catch(fail); }} /></View>}
         {typing && <MsgBox text={text} setText={setText} send={() => { say(); setTyping(false); }} close={() => setTyping(false)} />}
         <View style={s.bar}>
           <Pressable style={{ flex: 1, aspectRatio: 4 }} onPress={() => setTyping(true)}><Image source={require('./assets/ui/send_msg.png')} style={{ width: '100%', height: '100%' }} resizeMode="contain" /></Pressable>
-          {([['emoji', () => setEmoji(!emoji)], ['mic', mute], ['game', () => setPlaying(true)], ['gift', () => setGifts(!gifts)]] as const).map(([name, press]) => (
+          {([['emoji', () => setEmoji(!emoji)], ['mic', mute], ['game', () => setPlaying(true)], ['gift', () => { setGiftOnly(false); setGiftTo(''); setGifts(!gifts); }]] as const).map(([name, press]) => (
             <Pressable key={name} style={({ pressed }) => [s.pic, pressed && { transform: [{ scale: 0.88 }] }]} onPress={press}>
               <Image style={s.pic} source={ICONS[name]} />
               {name === 'mic' && muted && <Text style={s.off}>🚫</Text>}

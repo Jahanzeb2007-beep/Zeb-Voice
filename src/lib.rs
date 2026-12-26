@@ -400,7 +400,7 @@ impl Room {
             }
             "chat" => {
                 let text = cut(m["text"].as_str().unwrap_or(""), 200);
-                self.send(json!({ "t": "chat", "rank": me.rank, "name": me.name, "text": text }), None);
+                self.send(json!({ "t": "chat", "rank": me.rank, "name": me.name, "text": text, "uid": me.uid, "at": cut(m["at"].as_str().unwrap_or(""), 24) }), None);
             }
             "push" => {
                 let limit = seat_limit(&self.room_info(&me.room, self.people(None).len()).await);
@@ -501,7 +501,7 @@ impl Room {
                         if tell { self.pk_tell(&pk.peer, &uuid_safe(&me.room), "score", pk.mine).await?; }
                     }
                 }
-                let mut res = directory(&self.env)?.fetch_with_str(&format!("https://dir/internal/gifted?uid={uid}&room={}&amount={price}", uuid_safe(&me.room))).await?;
+                let mut res = directory(&self.env)?.fetch_with_str(&format!("https://dir/internal/gifted?uid={uid}&to={to}&room={}&amount={price}", uuid_safe(&me.room))).await?;
                 self.send(res.json::<Value>().await?, None);
                 self.send(json!({ "t": "gift", "gift": id, "n": n, "rank": me.rank, "name": me.name, "to": other.name, "uid": to }), None);
             }
@@ -976,6 +976,9 @@ impl DurableObject for Directory {
         }
         if path == "/internal/gifted" {
             let get = |k: &str| query(&url, k).unwrap_or_default();
+            let key = format!("received:{}", get("to"));
+            let before: u64 = self.load(key.clone()).await.unwrap_or(0);
+            self.write(key, &before.saturating_add(get("amount").parse().unwrap_or(0))).await?;
             return Response::from_json(&self.gifted(&get("uid"), &get("room"), get("amount").parse().unwrap_or(0)).await?);
         }
         if path == "/internal/wallet" {
@@ -1250,7 +1253,10 @@ impl DurableObject for Directory {
             let crole = self.crole(&room, who).await;
             let following = self.load::<bool>(format!("follow:{uid}:{who}")).await == Some(true);
             let followers: u64 = self.load(format!("followers:{who}")).await.unwrap_or(0);
-            return Response::from_json(&json!({ "crole": crole, "following": following, "followers": followers, "username": p.username, "code": code, "country": p.country, "gender": p.gender, "bio": p.bio, "family": family, "rank": self.rank(who).await, "medals": self.badges(who).await }));
+            let follows: u64 = self.load(format!("follows:{who}")).await.unwrap_or(0);
+            let received: u64 = self.load(format!("received:{who}")).await.unwrap_or(0);
+            let contributed: u64 = self.load(format!("spent:{who}")).await.unwrap_or(0);
+            return Response::from_json(&json!({ "follows": follows, "received": received, "contributed": contributed, "crole": crole, "following": following, "followers": followers, "username": p.username, "code": code, "country": p.country, "gender": p.gender, "bio": p.bio, "family": family, "rank": self.rank(who).await, "medals": self.badges(who).await }));
         }
         // The club's Owner appoints admins and the Deputy Owner.
         if path == "/api/club/top" && method == Method::Post {
@@ -1264,6 +1270,28 @@ impl DurableObject for Directory {
             }
             return Response::from_json(&list);
         }
+        // Anyone can report a user; only the Owner and Officials can read the reports.
+        if path == "/api/report" && method == Method::Post {
+            let (who, reason) = (field("uid", 24), field("reason", 40));
+            if who == uid || reason.is_empty() { return fail("Choose another user", 400); }
+            let Some(p) = self.load::<Profile>(format!("user:{who}")).await else { return fail("User not found", 400) };
+            let by = self.load::<Profile>(format!("user:{uid}")).await.map(|p| p.username).unwrap_or_default();
+            let mut list: Vec<Value> = self.load("reports".into()).await.unwrap_or_default();
+            list.retain(|r| !(r["uid"] == who.as_str() && r["from"] == uid.as_str()));
+            list.insert(0, json!({ "at": Date::now().as_millis(), "uid": who, "name": p.username, "from": uid, "by": by, "reason": reason }));
+            list.truncate(200);
+            self.write("reports".into(), &list).await?;
+            return Response::from_json(&json!({ "ok": true }));
+        }
+        if path == "/api/reports" {
+            if !self.owner(&uid).await && self.rank(&uid).await != "official" { return fail("Only Officials can see reports", 403); }
+            let mut list: Vec<Value> = self.load("reports".into()).await.unwrap_or_default();
+            if method == Method::Post {
+                list.retain(|r| !(r["uid"] == field("uid", 24).as_str() && r["from"] == field("from", 24).as_str()));
+                self.write("reports".into(), &list).await?;
+            }
+            return Response::from_json(&list);
+        }
         if path == "/api/follow" && method == Method::Post {
             let who = field("uid", 24);
             if who == uid || self.load::<Profile>(format!("user:{who}")).await.is_none() { return fail("Choose another user", 400); }
@@ -1273,6 +1301,8 @@ impl DurableObject for Directory {
             let count = if was { count.saturating_sub(1) } else { count + 1 };
             self.write(format!("followers:{who}"), &count).await?;
             self.write(key, &!was).await?;
+            let mine: u64 = self.load(format!("follows:{uid}")).await.unwrap_or(0);
+            self.write(format!("follows:{uid}"), &if was { mine.saturating_sub(1) } else { mine + 1 }).await?;
             return Response::from_json(&json!({ "following": !was, "followers": count }));
         }
         if path == "/api/club/role" && method == Method::Post {
