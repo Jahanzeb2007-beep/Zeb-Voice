@@ -5,12 +5,12 @@ const Btn = ({ title, press }: { title: string; press: () => void }) => <Pressab
 const Code = ({ value, set }: { value: string; set: (v: string) => void }) => <TextInput style={s.input} value={value} onChangeText={(t) => set(t.replace(/\D/g, ''))} keyboardType="number-pad" maxLength={4} secureTextEntry placeholder="••••" placeholderTextColor="#887" />;
 
 // Asks for the password before a locked room opens. The server checks it again.
-export function RoomGate({ check, onBack, children }: { id: string; check: (code: string) => Promise<{ ok: boolean; blocked?: boolean }>; onBack: () => void; children: (code: string) => ReactNode }) {
+export function RoomGate({ id, check, onBack, children }: { id: string; check: (code: string) => Promise<{ ok: boolean; blocked?: boolean }>; onBack: () => void; children: (code: string) => ReactNode }) {
   const [code, setCode] = useState('');
-  const [state, setState] = useState<'wait' | 'ask' | 'in'>('wait');
+  const [state, setState] = useState<'wait' | 'ask' | 'in'>(id.length === 24 ? 'wait' : 'in') // only users' rooms can be locked;
   const [note, setNote] = useState('');
   const go = (c: string) => check(c).then((r) => { setState(r.ok ? 'in' : 'ask'); setNote(r.blocked ? 'Too many tries. Wait 10 minutes.' : !r.ok && c ? 'Wrong password' : ''); }).catch((e) => { setState('ask'); setNote(e.message); });
-  useEffect(() => { go(''); }, []);
+  useEffect(() => { if (id.length === 24) go(''); }, []);
   if (state === 'in') return <>{children(code)}</>;
   return (
     <View style={s.cover}>

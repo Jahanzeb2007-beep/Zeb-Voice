@@ -46,4 +46,4 @@ export async function framesFor(ids: string[], ask: (list: string) => Promise<Re
 }
 
 // Tells an open room that my own frame changed, so it updates at once.
-export const frameBus: { changed?: () => void } = {};
+export const frameBus: { changed?: (photo?: boolean) => void } = {};

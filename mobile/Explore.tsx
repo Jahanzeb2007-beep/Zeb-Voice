@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Image, ImageSourcePropType, Pressable, ScrollView, Text, View } from 'react-native';
+import { Image, ImageSourcePropType, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 
 type Live = { id: string; name: string; owner: string; count: number; pk_until?: number; locked?: boolean; gifts?: number };
 
@@ -17,14 +17,14 @@ export function Explore({ load, cover, open }: { load: () => Promise<Live[]>; co
   useEffect(() => {
     const run = () => { load().then(setRooms).catch(() => setRooms((old) => old || [])); };
     run();
-    const id = setInterval(run, 30000);
+    const id = setInterval(run, 300000);
     return () => clearInterval(id);
   }, []);
   const pk = (r: Live) => (r.pk_until || 0) > Date.now();
   const live = (rooms || []).filter((r) => r.count > 0 || r.locked).sort(roomOrder(rooms || []));
   const white = { color: '#fff', fontWeight: '900' as const };
   return (
-    <ScrollView contentContainerStyle={{ flexDirection: 'row', flexWrap: 'wrap', paddingVertical: 8 }}>
+    <ScrollView refreshControl={<RefreshControl refreshing={false} onRefresh={() => { load().then(setRooms).catch(() => {}); }} />} contentContainerStyle={{ flexDirection: 'row', flexWrap: 'wrap', paddingVertical: 8 }}>
       {!rooms && <Text style={white}>Loading…</Text>}
       {rooms && !live.length && <Text style={white}>No live rooms right now</Text>}
       {live.map((r) => (

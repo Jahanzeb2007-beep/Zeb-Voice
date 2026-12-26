@@ -219,7 +219,8 @@ impl DurableObject for Room {
         }
         // Locked room: the password is checked here too, not only in the app.
         let ask = format!("https://dir/internal/access?room={}&uid={}&code={}", uuid_safe(&room), uid.as_deref().unwrap_or(""), uuid_safe(&query(&url, "code").unwrap_or_default()));
-        let access = directory(&self.env)?.fetch_with_str(&ask).await?.json::<Value>().await?;
+        let access = if room.len() != 24 { json!({ "ok": true }) } // only users' rooms can be locked
+            else { directory(&self.env)?.fetch_with_str(&ask).await?.json::<Value>().await? };
         if access["ok"].as_bool() != Some(true) {
             // Someone already inside whose internet dropped may come back within a minute.
             let seen: u64 = match &uid { Some(u) => self.state.storage().get(&format!("seen:{u}")).await?.unwrap_or(0), None => 0 };
@@ -397,7 +398,7 @@ impl Room {
                 let _ = ws.serialize_attachment(&p);
             }
             if let Some(i) = p.seat {
-                seats[i] = json!({ "crole": p.crole, "rank": p.rank, "muted": p.muted, "name": p.name, "uid": p.uid, "sid": if p.live { p.sid.clone() } else { None } });
+                seats[i] = json!({ "id": p.id, "crole": p.crole, "rank": p.rank, "muted": p.muted, "name": p.name, "uid": p.uid, "sid": if p.live { p.sid.clone() } else { None } });
             }
             members.push(json!({ "host": clubs::power(&p.staff) >= 2, "crole": p.crole, "rank": p.rank, "id": p.id, "name": p.name, "uid": p.uid }));
         }
@@ -618,6 +619,14 @@ impl Room {
                 self.send(json!({ "t": "gift", "gift": id, "n": n, "rank": me.rank, "name": me.name, "to": other.name, "uid": to }), None);
             }
             // Room Owner, Deputy Owner and admins manage the mics.
+            // Passes P2P connection details to one person in this room.
+            "p2p" => {
+                let to = m["to"].as_str().unwrap_or("");
+                if m["data"].to_string().len() > 8000 { return Err(Error::RustError("Too large".into())) }
+                for (other, p) in self.people(Some(&me.id)) {
+                    if p.id == to { other.send_with_str(json!({ "t": "p2p", "from": me.id, "data": m["data"] }).to_string()).ok(); }
+                }
+            }
             "muted" => {
                 me.muted = m["on"].as_bool() == Some(true);
                 ws.serialize_attachment(&me)?;
@@ -625,7 +634,7 @@ impl Room {
             }
             // My frame changed: everyone reloads it now.
             "frame" => {
-                if let Some(uid) = &me.uid { self.send(json!({ "t": "frame", "uid": uid }), None); }
+                if let Some(uid) = &me.uid { self.send(json!({ "t": "frame", "uid": uid, "photo": m["photo"].as_bool() == Some(true) }), None); }
             }
             "lock" | "invite" => {
                 if clubs::power(&me.crole) == 0 { return Err(Error::RustError("Only the room Owner, Deputy Owner or an admin can do this".into())) }

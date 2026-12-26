@@ -31,7 +31,7 @@ export function FamilyHome({ uid, request, onOpen, onBack, onRanking, reload, ho
     request('/api/rooms').then(setRooms).catch(fail);
   }, []);
   useEffect(() => {
-    const timer = setInterval(reload, view === 'chat' ? 15000 : 60000);
+    const timer = setInterval(reload, view === 'chat' ? 60000 : 600000);
     return () => clearInterval(timer);
   }, [view]);
   const act = (action: string, extra: object = {}) => request('/api/family/act', 'POST', { action, ...extra }).then(reload).catch(fail);

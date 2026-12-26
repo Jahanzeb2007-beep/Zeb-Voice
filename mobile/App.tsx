@@ -22,6 +22,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { mediaDevices, MediaStream, RTCPeerConnection } from 'react-native-webrtc';
 import { LAYOUTS, LAYOUT_BASE } from './layouts';
+import { P2P_MAX, p2pHub } from './p2p';
 import { Entry, entryFor, EntryVideo } from './EntryVideo';
 import { Followed, LockSheet, RoomGate } from './RoomLock';
 const HOST_SEAT = 2; // same as src/lib.rs
@@ -45,7 +46,8 @@ const URL_ = 'https://zeb-voice.03440512068j.workers.dev';
 const BACKGROUNDS = [null, require('./assets/bg1.jpg'), require('./assets/bg2.jpg'), require('./assets/bg3.jpg')];
 const FLAGS: Record<string, string> = { Pakistan: '🇵🇰', India: '🇮🇳', Bangladesh: '🇧🇩', 'Saudi Arabia': '🇸🇦', UAE: '🇦🇪', UK: '🇬🇧', USA: '🇺🇸', Nepal: '🇳🇵', China: '🇨🇳', Turkey: '🇹🇷', Malaysia: '🇲🇾', Indonesia: '🇮🇩', Bhutan: '🇧🇹' };
 type Room = { id: string; name: string; owner: string; count: number; no?: string; country?: string; background?: number; bg_until?: number;  seats?: number; locked?: boolean; gifts?: number };
-type Seat = { muted?: boolean; crole?: string; rank?: string; name: string; uid: string | null; sid: string | null } | null;
+type Seat = { id?: string; muted?: boolean; crole?: string; rank?: string; name: string; uid: string | null; sid: string | null } | null;
+type Follows = Record<string, { on: boolean; owner?: boolean; role?: string; at: number }>;
 type Member = { host?: boolean; crole?: string; rank?: string; id: string; name: string; uid: string | null };
 type Profile = { rank?: string; uid?: string; username?: string; dob?: string; country?: string; bio?: string; family?: string; gender?: string; account?: boolean; code?: string; ip?: string; email?: string };
 type Line = { mine?: boolean; rank?: string; key: number; name: string; uid: string | null; text: string };
@@ -154,7 +156,7 @@ export default function App() {
 
   const save = async () => {
     try { await api('/api/me', token, 'PUT', { ...me, photo }); } catch (e) { setPhoto(undefined); throw e; }
-    if (photo) { imageChanged(me.uid!); frameBus.changed?.(); }
+    if (photo) { imageChanged(me.uid!); frameBus.changed?.(true); }
     setMe(await api('/api/me', token)); setPhoto(undefined); setTab('Profile');
   };
   const openClub = (c: Club) => (me.username ? setRoom({ id: c.id, name: c.id === '786' ? 'Zeb Voice Official' : `${c.country} Customer Support`, owner: '', count: c.count, country: c.id === '786' ? 'Pakistan' : c.country, background: c.id === '786' ? 11 : 14 }) : setTab('Edit'));
@@ -171,7 +173,7 @@ export default function App() {
   if (splash || !token) return <Splash />;
   if (!me.account) return <Welcome login={login} />;
   if (!me.username || !me.gender) return <ProfileSetup key={me.uid} me={me} photo={picture('avatar', me.uid || '')} upload={pickImage}
-    save={async (body) => { await api('/api/me', token, 'PUT', body); const code = (body as { invite?: string }).invite?.trim(); if (code) await api('/api/invite', token, 'POST', { code, device: Application.getAndroidId() }).catch(fail); if ((body as { photo?: string }).photo) { imageChanged(me.uid!); frameBus.changed?.(); } setMe(await api('/api/me', token)); setTab('Home'); }} />;
+    save={async (body) => { await api('/api/me', token, 'PUT', body); const code = (body as { invite?: string }).invite?.trim(); if (code) await api('/api/invite', token, 'POST', { code, device: Application.getAndroidId() }).catch(fail); if ((body as { photo?: string }).photo) { imageChanged(me.uid!); frameBus.changed?.(true); } setMe(await api('/api/me', token)); setTab('Home'); }} />;
   const page = (
     <View style={s.screen}>
       <StatusBar barStyle="light-content" />
@@ -313,7 +315,7 @@ function RoomScreen({ code, room, token, owner, onExit, onGo, onMin, update }: {
   const [video, setVideo] = useState<Entry | null>(null);
   const [, setFresh] = useState(0);
   const [locking, setLocking] = useState(false);
-  const follow = (toggle: boolean) => api('/api/room/follow', token, 'POST', { id: room.id, toggle }).then((r: { on: boolean; owner?: boolean; role?: string }) => { setFollowed(r.on); setMyRoom(r); if (toggle) call('roles').catch(() => {}); });
+  const follow = (toggle: boolean) => api('/api/room/follow', token, 'POST', { id: room.id, toggle }).then((r: { on: boolean; owner?: boolean; role?: string }) => { setFollowed(r.on); setMyRoom(r); keep('follows', { ...read<Follows>('follows', {}), [room.id]: { ...r, at: Date.now() } }); if (toggle) call('roles').catch(() => {}); });
   const tapHeart = () => (followed && myRoom.role
     ? Alert.alert('Unfollow room', `You will also stop being ${myRoom.role === 'deputy' ? 'Deputy Owner' : 'Admin'} here.`, [{ text: 'Cancel' }, { text: 'Unfollow', onPress: () => follow(true).catch(fail) }])
     : follow(true).catch(fail));
@@ -323,9 +325,15 @@ function RoomScreen({ code, room, token, owner, onExit, onGo, onMin, update }: {
     const ids = seatsNow.current.map((x) => x?.uid).filter(Boolean) as string[];
     if (ids.length) api(`/api/worn?u=${ids.join(',')}`, token).then((w: Worn) => { keepFrames(ids, w); setWorn(Object.fromEntries(ids.map((i) => [i, w[i] || '']))); }).catch(() => {});
   };
-  const newImagesNow = () => { refreshImages(URL_, true).then(() => setFresh((n) => n + 1)).catch(() => {}); };
-  useEffect(() => { const t = setInterval(reload, 30000); return () => clearInterval(t); }, []);
-  useEffect(() => { follow(false).catch(() => {}); }, []);
+  const imagesAsked = useRef(0);
+  const newImagesNow = (wait = 0) => {
+    if (Date.now() - imagesAsked.current < wait) return;
+    imagesAsked.current = Date.now(); refreshImages(URL_, true).then(() => setFresh((n) => n + 1)).catch(() => {}); };
+  useEffect(() => { const t = setInterval(reload, 600000); return () => clearInterval(t); }, []);
+  useEffect(() => {
+    const old = read<Follows>('follows', {})[room.id];
+    if (old && Date.now() - old.at < 86400000) { setFollowed(old.on); setMyRoom(old); } else follow(false).catch(() => {});
+  }, []);
   const [talking, setTalking] = useState('');
   const [emoji, setEmoji] = useState(false);
   const [gifts, setGifts] = useState(false);
@@ -411,12 +419,17 @@ function RoomScreen({ code, room, token, owner, onExit, onGo, onMin, update }: {
   const mutedRef = useRef(false);
   mutedRef.current = muted;
   useEffect(() => {
-    const t = setInterval(() => { const l = live.current; l.inp?.getReceivers().forEach((r: any) => { if (r.track) r.track.enabled = !roomMutedRef.current; }); levels(l.out, l.inp, l.sid, mutedRef.current, l.tracks || {}).then(setTalking).catch(() => {}); }, 350);
+    const t = setInterval(() => {
+      const l = live.current, direct: any[] = l.p2p?.pcs() || [];
+      [l.inp, ...direct].forEach((pc) => pc?.getReceivers().forEach((r: any) => { if (r.track) r.track.enabled = !roomMutedRef.current; }));
+      Promise.all([levels(l.out, l.inp, l.sid, mutedRef.current, l.tracks || {}), ...direct.map((pc) => levels(null, pc, undefined, true, l.p2p.tracks))])
+        .then((all) => setTalking(all.filter(Boolean).join(','))).catch(() => {});
+    }, 350);
     return () => clearInterval(t);
   }, []);
   const stop = () => {
     const l = live.current;
-    l.mic?.getTracks().forEach((t: any) => t.stop()); l.out?.close(); l.mic = l.out = null; l.sid = l.seat = undefined; setMuted(false);
+    l.mic?.getTracks().forEach((t: any) => t.stop()); l.out?.close(); l.mic = l.out = null; l.sid = l.seat = undefined; l.p2p?.stopSending(); setMuted(false);
   };
   const listen = async (sid: string) => {
     const pc = live.current.inp;
@@ -434,9 +447,12 @@ function RoomScreen({ code, room, token, owner, onExit, onGo, onMin, update }: {
     l.known = new Set(); l.heard = new Set(); l.waiting = {}; l.queue = Promise.resolve();
     const ws = new WebSocket(`${URL_.replace('https', 'wss')}/ws?room=${room.id}&token=${token}&code=${code}`);
     l.ws = ws;
+    const viaSfu = (sid: string) => { l.queue = l.queue.then(() => listen(sid)).catch(() => { l.heard.delete(sid); setTimeout(() => ws.readyState === 1 && call('state'), 2000); }); };
+    l.p2p = p2pHub((to, data) => { call('p2p', { to, data }).catch(() => {}); }, () => l.ice || [], () => l.mic, () => l.sid, viaSfu);
     const ping = setInterval(() => ws.readyState === 1 && ws.send('ping'), 30000);
     ws.onopen = async () => {
       l.down = false;
+      l.tries = 0;
       try { l.ice = [(await call('ice')).iceServers].flat(); l.inp = newPc(); l.tracks = {};
         l.inp.addEventListener('track', (ev: any) => { l.tracks[ev.track.id] = l.pulling; ev.track._setVolume?.(BOOST); });
         await call('state'); } catch (e) { fail(e); }
@@ -445,7 +461,8 @@ function RoomScreen({ code, room, token, owner, onExit, onGo, onMin, update }: {
       Object.values(l.waiting as Record<string, [unknown, (e: Error) => void]>).forEach(([, no]) => no(new Error('Connection toot gaya, dobara try karein')));
       l.waiting = {}; stop();
       if (!l.down) { l.down = true; add('System', null, 'Connection toot gaya. Dobara jur raha hai…'); }
-      again = setTimeout(() => setSession((n) => n + 1), 3000);
+      l.tries = (l.tries || 0) + 1;
+      again = setTimeout(() => setSession((n) => n + 1), Math.min(60000, 1500 * 2 ** l.tries));
     };
     ws.onmessage = (e) => {
       if (e.data === 'pong') return;
@@ -467,7 +484,9 @@ function RoomScreen({ code, room, token, owner, onExit, onGo, onMin, update }: {
       if (m.t === 'pkask') return setAsk(m.from);
       if (m.t === 'score') return setScore(m.off ? null : { until: Date.now() + m.left, live: m.left > 0, points: m.points, names: m.names || {} });
       if (m.t === 'trophy') return setTrophy(m.total);
-      if (m.t === 'frame') return reload();
+      if (m.t === 'p2p') return void l.p2p?.signal(m.from, m.data).catch(() => {});
+      // The new picture number arrives on the socket, so nobody has to ask for the list.
+      if (m.t === 'frame') { if (m.photo) imageChanged(m.uid); return void api(`/api/worn?u=${m.uid}`, token).then((w: Worn) => { keepFrames([m.uid], w); setWorn((old) => ({ ...old, [m.uid]: w[m.uid] || '' })); setFresh((n) => n + 1); }).catch(() => {}); }
       if (m.t === 'bag') return setBag({ name: m.name, amount: m.amount, until: Date.now() + (m.left ?? 44000) });
       if (m.t === 'banner') { setBanner(m); return void setTimeout(() => setBanner(null), 40000); }
       if (m.t === 'burst') { setBag(null); setBanner({ room: '', amount: '0', kind: 'burst' }); setTimeout(() => setBanner(null), 10000); return add('Lucky bag', null, `burst! ${m.got.length} people joined`); }
@@ -492,17 +511,19 @@ function RoomScreen({ code, room, token, owner, onExit, onGo, onMin, update }: {
       const fresh = (m.people as Member[]).filter((p) => !l.known.has(p.id));
       fresh.forEach((p) => l.known.add(p.id));
       const show = first ? fresh.filter((p) => p.uid === read<Profile>('me', {}).uid) : fresh;
-      if (!first && fresh.length) newImagesNow();
+      if (!first && fresh.length) newImagesNow(300000); // at most once in 5 minutes, however many people join
       if (show.length) setJoins((old) => [...old, ...show].slice(-6));
       if (!l.inp) return;
+      l.p2p.keep((m.seats as Seat[]).map((x) => x?.sid).filter(Boolean) as string[]);
       for (const seat of m.seats as Seat[]) {
         const sid = seat?.sid;
         if (!sid || sid === l.sid || l.heard.has(sid)) continue;
         l.heard.add(sid);
-        l.queue = l.queue.then(() => listen(sid)).catch(() => { l.heard.delete(sid); setTimeout(() => ws.readyState === 1 && call('state'), 2000); });
+        if (m.people.length <= P2P_MAX && seat!.id) l.p2p.listen(sid, seat!.id);
+        else viaSfu(sid);
       }
     };
-    return () => { clearInterval(ping); clearTimeout(again); ws.onclose = null; ws.close(); stop(); l.inp?.close(); l.inp = undefined; };
+    return () => { clearInterval(ping); clearTimeout(again); ws.onclose = null; ws.close(); stop(); l.p2p?.close(); l.inp?.close(); l.inp = undefined; };
   }, [session]);
 
   const take = async (seat: number) => {
@@ -535,7 +556,7 @@ function RoomScreen({ code, room, token, owner, onExit, onGo, onMin, update }: {
     setEdit(null); await call('state');
   };
 
-  useEffect(() => { frameBus.changed = () => { call('frame').catch(() => {}); }; return () => { frameBus.changed = undefined; }; }, []);
+  useEffect(() => { frameBus.changed = (photo?: boolean) => { call('frame', { photo }).catch(() => {}); }; return () => { frameBus.changed = undefined; }; }, []);
   const loadBalance = () => call('balance').then((r) => setBalance(r.coins)).catch(() => {});
   useEffect(() => { if (gifts) loadBalance(); }, [gifts]);
   const teams = !!pk?.team && pk.until > Date.now();
