@@ -11,7 +11,8 @@ import { GameHub } from './Games';
 import { InviteCard } from './Invite';
 import { CountryPicker, Gender, ProfileSetup, Splash, Welcome } from './Auth';
 import { Name } from './Name';
-import { GiftFx, GiftPanel } from './GiftFx';
+import { GiftFx, GiftPanel, Spot } from './GiftFx';
+import { MsgBox } from './MsgBox';
 import { Gift, GIFTS , coins } from './gifts';
 import { Marquee, BagButton, BagTop, ProfileCard, ROOM_ROLES } from './Social';
 import { Arena, Pk, PkBoard } from './Arena';
@@ -266,7 +267,7 @@ export default function App() {
       ) : (
         <View style={{ flex: 1 }}>
           <Text style={s.heading}>{tab}</Text>
-          {tab === 'Games' ? <ScrollView><GameHub request={(path, method, body) => api(path, token, method, body)} /></ScrollView> : <Page name={tab} />}
+          {tab === 'Invite' ? <ScrollView><InviteCard code={me.code} status={() => api('/api/invite', token)} redeem={(code, device) => api('/api/invite', token, 'POST', { code, device })} /></ScrollView> : tab === 'Games' ? <ScrollView><GameHub request={(path, method, body) => api(path, token, method, body)} /></ScrollView> : <Page name={tab} />}
         </View>
       )}
       </Reveal>
@@ -276,7 +277,6 @@ export default function App() {
           <UpdatePill update={update} />
         </View>
       )}
-      {tab === 'Profile' && <InviteCard code={me.code} status={() => api('/api/invite', token)} redeem={(code, device) => api('/api/invite', token, 'POST', { code, device })} />}
       <Nav items={main} value={tab} onPick={setTab} />
     </View>
   );
@@ -327,7 +327,18 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
   const [note, setNote] = useState('');
   const [bag, setBag] = useState<{ name: string; amount: number; until: number } | null>(null);
   const [banner, setBanner] = useState<{ room: string; amount: string; kind?: string } | null>(null);
-  const [queue, setQueue] = useState<{ key: number; gift: Gift }[]>([]);
+  const [queue, setQueue] = useState<{ key: number; gift: Gift; to: Spot | null }[]>([]);
+  const [typing, setTyping] = useState(false);
+  const rootRef = useRef<React.ComponentRef<typeof View>>(null);
+  const seatRefs = useRef<(React.ComponentRef<typeof View> | null)[]>([]);
+  const seatsNow = useRef<Seat[]>([]);
+  seatsNow.current = seats;
+  // Where on the screen the receiver's mic is.
+  const spotOf = (uid: string, ready: (to: Spot | null) => void) => {
+    const seat = seatRefs.current[seatsNow.current.findIndex((x) => x?.uid === uid)];
+    if (!seat || !rootRef.current) return ready(null);
+    rootRef.current.measureInWindow((rx, ry) => seat.measureInWindow((x, y, w) => ready({ x: x - rx + w / 2, y: y - ry + 30 })));
+  };
   const [edit, setEdit] = useState<(Room & { image?: string }) | null>(null);
     const [worn, setWorn] = useState<Worn>({});
   const seated = seats.map((x) => x?.uid).filter(Boolean).join(',');
@@ -401,7 +412,7 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
           setBig({ key, text: `🎁 ${m.name} sent ${gift.name} x${m.n} to ${m.to} · ${coins(value)} coins` });
           setTimeout(() => setBig((old) => (old?.key === key ? null : old)), 10000);
         }
-        return setQueue((q) => [...q.slice(-4), { key, gift }]);
+        return spotOf(m.uid, (to) => setQueue((q) => [...q.slice(-11), { key, gift, to }]));
       }
       if (m.t !== 'state') return;
       setSeats(m.seats); setPeople(m.people); setLocks(m.locks || []);
@@ -467,7 +478,7 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
       : <View style={[s.circle, !seat && { borderWidth: 0, backgroundColor: 'transparent' }]}>{seat?.uid ? <Image style={s.avatar} source={picture('avatar', seat.uid)} /> : <Text style={s.heart}>{seat ? '🎙' : locks.includes(i) ? '🔒' : ''}</Text>}</View>;
     return (
       <Pressable key={i} style={[s.seat, teams && { borderRadius: 14, backgroundColor: i < 4 ? 'rgba(229,57,80,0.45)' : 'rgba(30,136,229,0.45)' }, place]} onPress={() => live.current.seat === i ? take(i).catch(fail) : seat?.uid ? setWho(seat.uid) : setPick(i)}>
-        <View style={{ transform: [{ scale: 0.72 }], marginVertical: -7 }}>{!seat ? face : <FireSeat talking={!!seat.sid && talking.split(',').includes(seat.sid)}>{face}</FireSeat>}</View>
+        <View ref={(v) => { seatRefs.current[i] = v; }} collapsable={false} style={{ transform: [{ scale: 0.72 }], marginVertical: -7 }}>{!seat ? face : <FireSeat talking={!!seat.sid && talking.split(',').includes(seat.sid)}>{face}</FireSeat>}</View>
         <Name rank={seat?.rank} style={s.seatName} lines={1}>{seat?.name || `No. ${i + 1}`}</Name>
         {!!seat?.crole && <Text style={s.role}>{ROOM_ROLES[seat.crole]}</Text>}
       </Pressable>
@@ -485,7 +496,7 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
   ];
   return (
     <View style={s.fill}>
-      <View style={[s.shade, { backgroundColor: '#0d0620' }]} onLayout={(e) => setSize(e.nativeEvent.layout)}>
+      <View ref={rootRef} collapsable={false} style={[s.shade, { backgroundColor: '#0d0620' }]} onLayout={(e) => setSize(e.nativeEvent.layout)}>
         {/* Mirrored copy fills the strip left free by the shift, so no gap or seam shows */}
         <Image source={layout.image} style={{ position: 'absolute', top: 0, left: shift - artWidth, width: artWidth, height: artHeight, transform: [{ scaleX: -1 }] }} resizeMode="stretch" />
         <Image source={layout.image} style={{ position: 'absolute', top: 0, left: shift, width: artWidth, height: artHeight }} resizeMode="stretch" />
@@ -528,10 +539,10 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
           drop={seats.some((x) => x?.uid === who) && (POWER[myRole] || 0) > (POWER[people.find((p) => p.uid === who)?.crole || ''] || 0) ? () => { call('drop', { uid: who }).catch(fail); setWho(''); } : undefined}
           setRole={owner && who !== room.id ? (role) => api('/api/club/role', token, 'POST', { uid: who, role }).then(() => call('roles')) : undefined} makeOfficial={(remove) => api('/api/official', token, 'POST', { uid: who, remove })} />}
         {gifts && <Pressable style={[StyleSheet.absoluteFill, { zIndex: 20, elevation: 20 }]} onPress={() => setGifts(false)} />}
-        {gifts && <View style={{ zIndex: 21, elevation: 21 }}><GiftPanel balance={balance} key={giftTo} first={giftTo} people={people.filter((p) => p.uid !== myUid)} send={(gift, to, n) => call('gift', { gift, to, n }).then(loadBalance).catch(fail)} /></View>}
-        {!!text.trim() && <Pressable style={{ alignSelf: 'flex-end', marginBottom: 6 }} onPress={say}><Image style={{ width: 176, height: 44 }} source={require('./assets/ui/send.png')} /></Pressable>}
+        {gifts && <View style={{ position: 'absolute', left: 0, right: 0, bottom: 0, zIndex: 21, elevation: 21 }}><GiftPanel balance={balance} key={giftTo} first={giftTo} people={people.filter((p) => p.uid !== myUid)} photo={(uid) => picture('avatar', uid)} close={() => setGifts(false)} send={(gift, to) => { setGifts(false); (async () => { for (const uid of to) await call('gift', { gift, to: uid, n: 1 }); })().then(loadBalance).catch(fail); }} /></View>}
+        {typing && <MsgBox text={text} setText={setText} send={() => { say(); setTyping(false); }} close={() => setTyping(false)} />}
         <View style={s.bar}>
-          <View style={{ flex: 1 }}><Field placeholder="Say something" value={text} onChangeText={setText} onSubmitEditing={say} /></View>
+          <Pressable style={{ flex: 1, aspectRatio: 4 }} onPress={() => setTyping(true)}><Image source={require('./assets/ui/send_msg.png')} style={{ width: '100%', height: '100%' }} resizeMode="contain" /></Pressable>
           {([['emoji', () => setEmoji(!emoji)], ['mic', mute], ['game', () => setPlaying(true)], ['gift', () => setGifts(!gifts)]] as const).map(([name, press]) => (
             <Pressable key={name} style={({ pressed }) => [s.pic, pressed && { transform: [{ scale: 0.88 }] }]} onPress={press}>
               <Image style={s.pic} source={ICONS[name]} />
@@ -600,7 +611,7 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
             </View>
           </Modal>
         )}
-        {queue[0] && <GiftFx key={queue[0].key} gift={queue[0].gift} done={() => setQueue((q) => q.slice(1))} />}
+        {queue.map((q, i) => <GiftFx key={q.key} gift={q.gift} to={q.to} quiet={i > 0} done={() => setQueue((all) => all.filter((x) => x.key !== q.key))} />)}
       </View>
       <Modal visible={!!edit} transparent animationType="slide" onRequestClose={() => setEdit(null)}>
         {edit && (

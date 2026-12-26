@@ -1,115 +1,100 @@
 import { useEffect, useRef, useState } from 'react';
-import { Animated, Dimensions, Easing, FlatList, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Animated, Dimensions, Easing, FlatList, Image, ImageSourcePropType, Pressable, StyleSheet, Text, View } from 'react-native';
 import { createAudioPlayer } from 'expo-audio';
 import { coins, Gift, GIFTS, TABS } from './gifts';
 
-const W = Dimensions.get('window').width;
-const DRIVE = '🚗🚙🏎️🏍️🛵🚤🛥️🚢🐎🫏';
-const FLY = '🚀🛸✈️🚁🦅🕊️🎈🦋🐉☄️';
-const BLOOM = '🌹🌷🌻🌸💐';
-const SHAKE = '🩴🦁🐯🐘🌋';
+const { width: W, height: H } = Dimensions.get('window');
+export type Spot = { x: number; y: number };
 
-// The Royal Car: the road covers the room while the car drives through for 5 seconds.
-function CarShow({ done }: { done: () => void }) {
+// Plays one gift, then lands it on the picture of the person who got it.
+export function GiftFx({ gift, to, quiet, done }: { gift: Gift; to: Spot | null; quiet: boolean; done: () => void }) {
   const t = useRef(new Animated.Value(0)).current;
   useEffect(() => {
-    const sound = createAudioPlayer(require('./assets/sounds/car.wav'));
-    sound.play();
-    Animated.timing(t, { toValue: 1, duration: 5000, easing: Easing.linear, useNativeDriver: true }).start(done);
-    return () => { t.stopAnimation(); sound.remove(); };
+    const sound = quiet ? null : createAudioPlayer(require('./assets/sounds/success.wav'));
+    sound?.play();
+    Animated.timing(t, { toValue: 1, duration: gift.fx ? 4200 : 2600, easing: Easing.linear, useNativeDriver: true }).start(done);
+    return () => { t.stopAnimation(); sound?.remove(); };
   }, []);
-  const at = (i: number[], o: number[]) => t.interpolate({ inputRange: i, outputRange: o });
-  const beat = Array.from({ length: 51 }, (_, i) => i / 50);
+  const end = to || { x: W / 2, y: H * 0.2 };
+  const size = gift.fx ? W * 0.7 : 130;
+  const mid = { x: W / 2, y: H * 0.45 };
+  const [a, b]: Spot[] = gift.fx === 'drive' ? [{ x: W + size / 2, y: mid.y }, { x: size * 0.4, y: mid.y }]
+    : gift.fx === 'fly' ? [{ x: W * 0.2, y: H + size / 2 }, { x: W * 0.7, y: H * 0.25 }]
+    : gift.fx ? [mid, mid] : [{ x: W / 2, y: H * 0.9 }, mid];
+  const small = 62 / size;
+  const big = gift.fx === 'burst' ? 1.4 : 1;
+  const at = (out: number[]) => t.interpolate({ inputRange: [0, 0.3, 0.6, 0.78, 0.92, 1], outputRange: out });
   return (
-    <View pointerEvents="none" style={[StyleSheet.absoluteFill, s.middle, { backgroundColor: '#05030f', elevation: 30, zIndex: 30 }]}>
-      <Animated.Image source={require('./assets/gifts/road.jpg')} resizeMode="cover" style={[StyleSheet.absoluteFill, { width: '100%', height: '100%', transform: [{ scale: at([0, 1], [1.05, 1.3]) }] }]} />
-      {Array.from({ length: 12 }, (_, i) => (
-        <Animated.View key={i} style={{ position: 'absolute', left: 0, top: `${48 + i * 4}%`, width: 60 + (i % 4) * 40, height: 3, borderRadius: 2, backgroundColor: i % 2 ? '#7fd4ff' : '#ffd36b',
-          transform: [{ translateX: at(beat, beat.map((_, k) => W - ((k * (W / 5) + i * 97) % (W * 1.6)))) }] }} />
-      ))}
-      <Animated.Image source={require('./assets/gifts/car_cut.png')} resizeMode="contain" style={{ width: W, height: W * 0.46, marginTop: W * 0.3, transform: [
-        { translateX: at([0, 0.25, 0.75, 1], [W * 1.2, 0, -20, -W * 1.5]) },
-        { translateY: at(beat, beat.map((_, k) => (k % 2 ? 3 : -2))) },
-        { scale: at([0, 0.25, 0.75, 1], [0.5, 1, 1.15, 1.4]) },
+    <View pointerEvents="none" style={[StyleSheet.absoluteFill, { zIndex: 30, elevation: 30 }]}>
+      <Animated.Image source={gift.image} style={{ position: 'absolute', left: -size / 2, top: -size / 2, width: size, height: size, opacity: at([0, 1, 1, 1, 1, 0]), transform: [
+        { translateX: at([a.x, mid.x, b.x, end.x, end.x, end.x]) },
+        { translateY: at([a.y, mid.y, b.y, end.y, end.y, end.y]) },
+        { scale: at([gift.fx === 'drive' || gift.fx === 'fly' ? 0.8 : 0.1, big, 1, small, small * 1.25, small]) },
       ] }} />
     </View>
   );
 }
 
-export function GiftFx(p: { gift: Gift; done: () => void }) {
-  return p.gift.id === 501 ? <CarShow done={p.done} /> : <Burst {...p} />;
-}
+type Person = { uid: string | null; name: string };
+const PAGE = 8;
 
-// Plays one gift over the whole room. The dearer the gift, the bigger it is.
-function Burst({ gift, done }: { gift: Gift; done: () => void }) {
-  const t = useRef(new Animated.Value(0)).current;
-  useEffect(() => {
-    const sound = createAudioPlayer(require('./assets/sounds/success.wav'));
-    sound.play();
-    Animated.timing(t, { toValue: 1, duration: gift.price >= 100000 ? 4500 : 2500, easing: Easing.linear, useNativeDriver: true }).start(done);
-    return () => { t.stopAnimation(); sound.remove(); };
-  }, []);
-  const path = (out: number[]) => t.interpolate({ inputRange: out.map((_, i) => i / (out.length - 1)), outputRange: out });
-  const turn = (out: string[]) => t.interpolate({ inputRange: out.map((_, i) => i / (out.length - 1)), outputRange: out });
-  const move = gift.image ? [{ scale: path([0.2, 1.05, 1, 1.08, 1]) }]
-    : DRIVE.includes(gift.icon) ? [{ translateX: path([W, 0, 0, -W]) }]
-    : FLY.includes(gift.icon) ? [{ translateY: path([500, 0, -40, -600]) }, { scale: path([0.6, 1.2, 1.3, 1]) }]
-    : BLOOM.includes(gift.icon) ? [{ scale: path([0, 0.5, 1.1, 1.5, 1.4]) }, { rotate: turn(['-90deg', '0deg', '10deg', '0deg']) }]
-    : SHAKE.includes(gift.icon) ? [{ translateX: path([0, -40, 40, -40, 40, -20, 0]) }, { scale: path([0.3, 1.3, 1.3]) }]
-    : [{ scale: path([0, 1.3, 1, 1.3, 1, 1.3, 0.8]) }];
-  const size = Math.min(W * 0.75, 90 + Math.log10(gift.price) * 28);
-  return (
-    <View pointerEvents="none" style={[StyleSheet.absoluteFill, s.middle, gift.price >= 100000 && { backgroundColor: 'rgba(0,0,0,0.75)' }]}>
-      <Animated.View style={{ transform: [{ perspective: 800 }, ...move, { rotateY: turn(['-180deg', '0deg', '25deg', '-25deg', '0deg']) }], opacity: path([0, 1, 1, 1, 1, 1, 0]) }}>
-        {gift.image ? <Image source={gift.image} style={{ width: W, height: W }} /> : <Text style={{ fontSize: size }}>{gift.icon}</Text>}
-      </Animated.View>
-      {[...Array(8)].map((_, i) => (
-        <Animated.Text key={i} style={{ position: 'absolute', fontSize: 24, opacity: path([0, 1, 0]), transform: [{ translateX: path([0, Math.cos(i * 0.785) * W * 0.45]) }, { translateY: path([0, Math.sin(i * 0.785) * W * 0.6]) }] }}>✨</Animated.Text>
-      ))}
-    </View>
-  );
-}
-
-export function GiftPanel({ first, people, send, balance }: { balance: number | null; first?: string; people: { uid: string | null; name: string }[]; send: (gift: number, to: string, n: number) => void }) {
+export function GiftPanel({ first, people, photo, send, close, balance }: { first?: string; people: Person[]; photo: (uid: string) => ImageSourcePropType; send: (gift: number, to: string[]) => void; close: () => void; balance: number | null }) {
+  const list = people.filter((p, i) => p.uid && people.findIndex((x) => x.uid === p.uid) === i).map((p) => p.uid!);
   const [tab, setTab] = useState(0);
-  const [to, setTo] = useState(first || '');
-  const [n, setN] = useState(1);
-  const [own, setOwn] = useState('');
+  const [page, setPage] = useState(0);
+  const [width, setWidth] = useState(W - 16);
   const [gift, setGift] = useState<number | null>(null);
-  const count = own ? Math.min(9999, Math.max(1, Number(own) || 1)) : n;
-  const list = people.filter((p, i) => p.uid && people.findIndex((x) => x.uid === p.uid) === i);
-  const target = list.some((p) => p.uid === to) ? to : list[0]?.uid || '';
-  const chip = (key: string, label: string, on: boolean, press: () => void) => <Pressable key={key} onPress={press} style={[s.chip, on && s.on]}><Text style={s.text}>{label}</Text></Pressable>;
+  const [picked, setPicked] = useState<string[]>(first ? [first] : []);
+  const to = picked.filter((u) => list.includes(u));
+  const toggle = (u: string) => setPicked(to.includes(u) ? to.filter((x) => x !== u) : to.length < 10 ? [...to, u] : to);
+  const mine = GIFTS.filter((g) => g.tab === tab);
+  const pages = Array.from({ length: Math.ceil(mine.length / PAGE) }, (_, i) => mine.slice(i * PAGE, i * PAGE + PAGE));
+  const ready = gift !== null && to.length > 0;
   return (
-    <View style={s.panel}>
-      <ScrollView horizontal style={s.strip}>{!list.length && <Text style={[s.text, { padding: 8 }]}>No one else is in the room yet</Text>}{list.map((p) => chip(p.uid!, p.name, p.uid === target, () => setTo(p.uid!)))}</ScrollView>
-      <ScrollView horizontal style={s.strip}>{TABS.map((n, i) => chip(n, n, i === tab, () => setTab(i)))}</ScrollView>
-      <View style={{ flexDirection: 'row' }}>{[1, 5, 7, 99, 999].map((x) => chip(`${x}`, `${x}x`, !own && x === n, () => { setN(x); setOwn(''); }))}
-        <TextInput style={s.own} placeholder="Qty" placeholderTextColor="#c3b3dc" keyboardType="number-pad" maxLength={4} value={own} onChangeText={(v) => setOwn(v.replace(/\D/g, ''))} /></View>
-      <FlatList key={tab} data={GIFTS.filter((g) => g.tab === tab)} numColumns={4} keyExtractor={(g) => `${g.id}`} renderItem={({ item }) => (
-        <Pressable style={[s.cell, gift === item.id && s.on]} onPress={() => setGift(item.id)}>
-          {item.image ? <Image source={item.image} style={s.thumb} /> : <Text style={{ fontSize: 34 }}>{item.icon}</Text>}
-          <Text style={s.text} numberOfLines={1}>{item.name}</Text>
-          <Text style={s.price}>🪙 {coins(item.price)}</Text>
-        </Pressable>
-      )} />
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-      <Text style={[s.price, { fontSize: 14, fontWeight: '900' }]}>🪙 {balance === null ? '…' : coins(balance)}</Text>
-      <Pressable style={[s.send, { flex: 1 }, gift === null && { opacity: 0.4 }]} onPress={() => gift !== null && target && send(gift, target, count)}><Text style={[s.text, { fontSize: 16, fontWeight: '900' }]}>Send {count}x 🎁</Text></Pressable>
+    <Pressable style={s.panel}>
+      <View style={s.row}>
+        <FlatList horizontal data={list} keyExtractor={(u) => u} extraData={picked} ListEmptyComponent={<Text style={s.dim}>No one else is in the room yet</Text>} renderItem={({ item }) => (
+          <Pressable onPress={() => toggle(item)} style={[s.ring, to.includes(item) && { borderColor: '#2ee66b' }]}><Image source={photo(item)} style={s.dp} /></Pressable>
+        )} />
+        <Pressable style={s.pill} onPress={() => setPicked(to.length === Math.min(10, list.length) ? [] : list.slice(0, 10))}><Text style={s.text}>All</Text></Pressable>
+        <Pressable style={s.pill} onPress={close}><Text style={s.text}>✕</Text></Pressable>
       </View>
-    </View>
+      <View style={s.row}>{TABS.map((n, i) => <Pressable key={n} style={[s.tab, i === tab && s.tabOn]} onPress={() => { setTab(i); setPage(0); }}><Text style={i === tab ? s.text : s.dim}>{n}</Text></Pressable>)}</View>
+      <View onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
+        <FlatList key={tab} horizontal pagingEnabled showsHorizontalScrollIndicator={false} data={pages} extraData={[gift, width]} keyExtractor={(_, i) => `${i}`}
+          onMomentumScrollEnd={(e) => setPage(Math.round(e.nativeEvent.contentOffset.x / width))}
+          renderItem={({ item }) => (
+            <View style={{ width, flexDirection: 'row', flexWrap: 'wrap', alignContent: 'flex-start' }}>
+              {item.map((g) => (
+                <Pressable key={g.id} style={[s.cell, gift === g.id && s.cellOn]} onPress={() => setGift(g.id)}>
+                  <Image source={g.image} style={s.thumb} />
+                  <Text style={s.name} numberOfLines={1}>{g.name}</Text>
+                </Pressable>
+              ))}
+            </View>
+          )} />
+      </View>
+      <View style={[s.row, { justifyContent: 'center' }]}>{pages.map((_, i) => <View key={i} style={[s.dot, i === page && { backgroundColor: '#2ee66b', width: 16 }]} />)}</View>
+      <View style={[s.row, { justifyContent: 'space-between' }]}>
+        <View style={s.pill}><Text style={s.coin}>🪙 {balance === null ? '…' : coins(balance)}</Text></View>
+        <Pressable style={[s.top, !ready && { opacity: 0.4 }]} onPress={() => ready && send(gift!, to)}><Text style={s.text}>Top Up</Text></Pressable>
+      </View>
+    </Pressable>
   );
 }
 
 const s = StyleSheet.create({
-  middle: { alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
-  own: { flex: 1, color: '#fff', borderWidth: 1, borderColor: '#7e57c2', borderRadius: 12, paddingVertical: 2, paddingHorizontal: 8 },
-  send: { alignItems: 'center', backgroundColor: '#b3246b', borderRadius: 18, padding: 10, borderBottomWidth: 4, borderColor: '#5c0f36', elevation: 8 },
-  strip: { flexGrow: 0, flexShrink: 0, minHeight: 34 },
-  panel: { height: 420, backgroundColor: '#1d1033', borderRadius: 20, padding: 8, gap: 6 },
-  chip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 16, backgroundColor: '#32204f', marginRight: 6 },
-  on: { backgroundColor: '#8e44ad' },
-  cell: { width: '25%', alignItems: 'center', padding: 6, borderRadius: 12 },
-  thumb: { width: 44, height: 44, borderRadius: 10 },
-  text: { color: '#fff', fontSize: 12 }, price: { color: '#ffd23f', fontSize: 11 },
+  panel: { backgroundColor: '#1a1030', borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 8, gap: 8 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  ring: { borderWidth: 2, borderColor: 'transparent', borderRadius: 20, padding: 1, marginRight: 4 },
+  dp: { width: 32, height: 32, borderRadius: 16 },
+  pill: { backgroundColor: 'rgba(255,255,255,0.1)', borderRadius: 18, paddingHorizontal: 13, paddingVertical: 8 },
+  tab: { flex: 1, alignItems: 'center', paddingVertical: 6, borderBottomWidth: 2, borderColor: 'transparent' },
+  tabOn: { borderColor: '#2ee66b' },
+  cell: { width: '25%', alignItems: 'center', paddingVertical: 6, borderRadius: 14, borderWidth: 2, borderColor: 'transparent' },
+  cellOn: { borderColor: '#2ee66b', backgroundColor: 'rgba(46,230,107,0.15)' },
+  thumb: { width: 58, height: 58 },
+  dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.3)' },
+  top: { backgroundColor: '#c0246b', borderRadius: 22, paddingHorizontal: 40, paddingVertical: 10 },
+  text: { color: '#fff', fontWeight: '800' }, dim: { color: '#a99cc0' }, name: { color: '#fff', fontSize: 11 }, coin: { color: '#ffd23f', fontWeight: '800' },
 });

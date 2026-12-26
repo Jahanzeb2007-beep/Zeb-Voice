@@ -503,7 +503,7 @@ impl Room {
                 }
                 let mut res = directory(&self.env)?.fetch_with_str(&format!("https://dir/internal/gifted?uid={uid}&room={}&amount={price}", uuid_safe(&me.room))).await?;
                 self.send(res.json::<Value>().await?, None);
-                self.send(json!({ "t": "gift", "gift": id, "n": n, "rank": me.rank, "name": me.name, "to": other.name }), None);
+                self.send(json!({ "t": "gift", "gift": id, "n": n, "rank": me.rank, "name": me.name, "to": other.name, "uid": to }), None);
             }
             // Room Owner, Deputy Owner and admins manage the mics.
             "lock" | "invite" => {

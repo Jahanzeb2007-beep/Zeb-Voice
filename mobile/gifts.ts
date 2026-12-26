@@ -1,22 +1,48 @@
-// 500 gifts: 4 screens x 25 pictures x 5 editions, plus the 3 royal gifts. Prices match src/gifts.rs.
-export type Gift = { id: number; icon: string; name: string; price: number; tab: number; image?: number };
-export const TABS = ['Basic', 'Luxury', 'Premium', 'Couple', 'Royal'];
-const ICONS = [
-  '🌹,🌷,🌻,🌸,🍫,🍭,🍦,🧁,☕,🍕,🍔,🍉,🎈,🎀,🧸,⚽,🏏,🎸,🎤,🫏,🩴,🐱,🐰,🦋,🌙',
-  '⌚,👜,👠,🕶️,💄,👗,🎩,📱,💻,📷,🎧,🎮,🏍️,🚗,🚙,🛵,🚤,🏎️,🎹,🏆,🥇,💰,💵,🛍️,🍾',
-  '💎,👑,🦁,🐯,🐉,🦅,🦄,🐎,🐘,🦚,🚀,🛸,✈️,🚁,🛥️,🚢,🏰,🏯,🕌,🗼,🌋,🌌,☄️,🔱,⚜️',
-  '❤️,💖,💘,💝,💞,💕,💍,💐,💌,😘,🥰,😍,💑,👩‍❤️‍👨,💏,🕊️,🦢,🎠,🎡,🌈,🌅,🏝️,🕯️,🫶,🤝',
-].map((x) => x.split(','));
-const EDITIONS = ['', 'Silver ', 'Gold ', 'Diamond ', 'Legend '];
-const STEP = [100, 2000, 100000, 5000];
-
-export const GIFTS: Gift[] = ICONS.flatMap((icons, tab) => Array.from({ length: 125 }, (_, n) => ({
-  id: tab * 125 + n, tab, icon: icons[n % 25], name: `${EDITIONS[Math.floor(n / 25)]}${icons[n % 25]}`, price: STEP[tab] * (n + 1),
-})));
-GIFTS.push(
-  { id: 500, tab: 4, icon: '💑', name: 'Royal Love', price: 100000000, image: require('./assets/gifts/love.jpg') },
-  { id: 501, tab: 4, icon: '🏎️', name: 'Royal Car', price: 500000000, image: require('./assets/gifts/car.jpg') },
-  { id: 502, tab: 4, icon: '🏰', name: 'Royal Castle', price: 2000000000, image: require('./assets/gifts/castle.jpg') },
-);
+// Gifts are free for now (price 0). Ids must match src/gifts.rs.
+export type Gift = { id: number; name: string; price: number; tab: number; fx: string; image: number };
+export const TABS = ['Basic', 'Classic', 'Premium'];
+const LIST: [string, number, string, number][] = [
+  ['Royal Crown', 2, 'pop', require('./assets/gifts/g0.png')],
+  ['Super Car', 2, 'drive', require('./assets/gifts/g1.png')],
+  ['Royal Diamond', 2, 'pop', require('./assets/gifts/g2.png')],
+  ['Angel Heart', 2, 'pop', require('./assets/gifts/g3.png')],
+  ['Dragon', 2, 'fly', require('./assets/gifts/g4.png')],
+  ['Red Bouquet', 1, 'pop', require('./assets/gifts/g5.png')],
+  ['Sky Castle', 2, 'pop', require('./assets/gifts/g6.png')],
+  ['Unicorn', 2, 'fly', require('./assets/gifts/g7.png')],
+  ['Royal Box', 1, 'pop', require('./assets/gifts/g8.png')],
+  ['Love Teddy', 1, 'pop', require('./assets/gifts/g9.png')],
+  ['Yacht', 2, 'drive', require('./assets/gifts/g10.png')],
+  ['Helicopter', 2, 'fly', require('./assets/gifts/g11.png')],
+  ['Magic Sceptre', 1, 'pop', require('./assets/gifts/g12.png')],
+  ['Royal Balloon', 1, 'fly', require('./assets/gifts/g13.png')],
+  ['Fireworks', 2, 'burst', require('./assets/gifts/g14.png')],
+  ['Forever Rose', 1, 'pop', require('./assets/gifts/g15.png')],
+  ['Golden Mic', 1, 'pop', require('./assets/gifts/g16.png')],
+  ['Infinity Love', 1, 'pop', require('./assets/gifts/g17.png')],
+  ['Throne', 2, 'pop', require('./assets/gifts/g18.png')],
+  ['VIP Shield', 2, 'pop', require('./assets/gifts/g19.png')],
+  ['Heart Crown', 1, 'pop', require('./assets/gifts/g20.png')],
+  ['Roses', 0, '', require('./assets/gifts/g21.png')],
+  ['Sports Car', 1, 'drive', require('./assets/gifts/g22.png')],
+  ['Teddy', 0, '', require('./assets/gifts/g23.png')],
+  ['Diamond', 1, 'pop', require('./assets/gifts/g24.png')],
+  ['Crown', 1, 'pop', require('./assets/gifts/g25.png')],
+  ['Magic Wand', 0, '', require('./assets/gifts/g26.png')],
+  ['Camera', 0, '', require('./assets/gifts/g27.png')],
+  ['Castle', 1, 'pop', require('./assets/gifts/g28.png')],
+  ['Sparkle', 1, 'burst', require('./assets/gifts/g29.png')],
+  ['Love Bottle', 0, '', require('./assets/gifts/g30.png')],
+  ['Cheers', 0, '', require('./assets/gifts/g31.png')],
+  ['Kitty', 0, '', require('./assets/gifts/g32.png')],
+  ['Sports Bike', 1, 'drive', require('./assets/gifts/g33.png')],
+  ['Balloon', 0, '', require('./assets/gifts/g34.png')],
+  ['Music', 0, '', require('./assets/gifts/g35.png')],
+  ['Gift Box', 0, '', require('./assets/gifts/g36.png')],
+  ['Sunflowers', 0, '', require('./assets/gifts/g37.png')],
+  ['Trophy', 1, 'pop', require('./assets/gifts/g38.png')],
+  ['Penguin', 0, '', require('./assets/gifts/g39.png')],
+];
+export const GIFTS: Gift[] = LIST.map(([name, tab, fx, image], id) => ({ id, name, tab, fx, image, price: 0 }));
 const short = (n: number) => Math.floor(n * 100) / 100;
 export const coins = (n: number) => (n >= 1e12 ? `${short(n / 1e12)}T` : n >= 1e9 ? `${short(n / 1e9)}B` : n >= 1e6 ? `${n / 1e6}M` : n >= 1e3 ? `${n / 1e3}K` : `${n}`);

@@ -37,7 +37,7 @@ export function ProfilePanels({ open, coins }: { open: (name: string) => void; c
       <View style={{ flexDirection: 'row', gap: 6 }}>
         {([['Coins', require('./assets/profile/coins.png'), 3.752], ['VIP/SVIP', require('./assets/profile/vip.png'), 3.851]] as const).map(([name, source, ratio]) => (
           <Pressable key={name} accessibilityLabel={name} onPress={() => open(name)} style={{ flex: 1, alignItems: 'center' }}>
-            <Image source={source} style={{ width: '100%', aspectRatio: ratio }} resizeMode="contain" />
+            <View style={{ width: '100%', aspectRatio: ratio }}><Image source={source} style={{ width: '100%', height: '100%' }} resizeMode="contain" /></View>
             {name === 'Coins' && coins !== undefined && <Text style={{ color: '#ffd36b', fontWeight: '800' }}>{coins.toLocaleString()}</Text>}
           </Pressable>
         ))}
