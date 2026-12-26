@@ -229,7 +229,7 @@ export default function App() {
       ) : tab === 'Profile' ? (
         <ScrollView>
           <View style={s.header}>
-            <Avatar source={picture('avatar', me.uid || '')} size={58} frame={worn} />
+            {isLion(me.rank) ? <LionDp source={picture('avatar', me.uid || '')} size={58} /> : <Avatar source={picture('avatar', me.uid || '')} size={58} frame={worn} />}
             <View style={{ flex: 1 }}><Name rank={me.rank} style={s.heading}>{`${RANK[me.rank || '']?.icon || ''}${me.username || 'Guest'}${me.family ? `  【${me.family}】` : ''}`}</Name></View>
             <Button title="Edit" onPress={() => setTab('Edit')} />
           </View>
