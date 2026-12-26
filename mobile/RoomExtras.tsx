@@ -39,11 +39,9 @@ export function Trophy({ total, top, size, load, photo }: { total: number; top: 
   const list = data ? (week ? data.week : data.day) : [];
   return (
     <>
-      <Pressable hitSlop={10} onPress={show} style={{ position: 'absolute', left: -4, top, zIndex: 2, elevation: 12, alignItems: 'center' }}>
-        <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: '#1565e0', borderWidth: 2, borderColor: '#ffe27a', alignItems: 'center', justifyContent: 'center' }}>
-          <Text style={{ fontSize: size * 0.5 }}>🏆</Text>
-        </View>
-        {total > 0 && <Text style={{ ...white, fontSize: 9, marginTop: 1, paddingHorizontal: 5, borderRadius: 7, overflow: 'hidden', backgroundColor: '#1565e0' }}>{short(total)}</Text>}
+      <Pressable hitSlop={10} onPress={show} style={{ position: 'absolute', left: -2, top, zIndex: 2, elevation: 12, flexDirection: 'row', alignItems: 'center', gap: 5, height: size * 0.72, borderRadius: size, paddingHorizontal: 11, backgroundColor: '#12a150', borderWidth: 1, borderColor: '#5ff0a0' }}>
+        <Text style={{ fontSize: 15 }}>🏆</Text>
+        <Text style={{ ...white, fontSize: 13 }}>{short(total)} ›</Text>
       </Pressable>
       <Modal visible={open} transparent animationType="slide" onRequestClose={() => setOpen(false)}>
         <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)' }} onPress={() => setOpen(false)} />

@@ -491,6 +491,11 @@ impl Room {
                 let text = cut(m["text"].as_str().unwrap_or(""), 200);
                 self.send(json!({ "t": "chat", "rank": me.rank, "name": me.name, "text": text, "uid": me.uid, "at": cut(m["at"].as_str().unwrap_or(""), 24) }), None);
             }
+            // Wipes the message list on every screen. Room Owner, Deputy Owner, admins and the app Owner.
+            "clear" => {
+                if clubs::power(&me.crole) == 0 && !me.rank.starts_with("owner") { return Err(Error::RustError("Only the room Owner, Deputy Owner or an admin can clear messages".into())) }
+                self.send(json!({ "t": "clear" }), None);
+            }
             "push" => {
                 let limit = seat_limit(&self.room_info(&me.room, self.people(None).len()).await);
                 me = person(ws);
@@ -680,7 +685,7 @@ impl Room {
                 if tips.len() > 700 { tips.remove(0); }
                 self.state.storage().put("tips", &tips).await?;
                 self.send(json!({ "t": "trophy", "total": board(&tips, 24).0 }), None);
-                self.send(json!({ "t": "gift", "gift": id, "n": n, "rank": me.rank, "name": me.name, "to": other.name, "uid": to }), None);
+                self.send(json!({ "t": "gift", "gift": id, "n": n, "rank": me.rank, "name": me.name, "from": uid, "to": other.name, "uid": to }), None);
             }
             // Room Owner, Deputy Owner and admins manage the mics.
             // Passes P2P connection details to one person in this room.

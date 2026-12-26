@@ -13,9 +13,10 @@ import { CountryPicker, Gender, ProfileSetup, Splash, Welcome } from './Auth';
 import { Name } from './Name';
 import { EmojiPanel, MicEmoji } from './Emoji';
 import { isLion, LionDp } from './Lion';
-import { GiftFx, GiftPanel, Spot } from './GiftFx';
+import { GiftFx, GiftPanel, GiftShow, RoyalGift, Spot } from './GiftFx';
+import { PeopleStrip, RunningName, shareRoom } from './RoomTop';
 import { MsgBox } from './MsgBox';
-import { Gift, GIFTS , coins } from './gifts';
+import { Gift, GIFTS, SHOW_TAB, coins } from './gifts';
 import { Marquee, BagButton, BagTop, ProfileCard } from './Social';
 import { Arena, Pk, PkBoard } from './Arena';
 import { Explore, roomOrder } from './Explore';
@@ -56,7 +57,7 @@ type Seat = { id?: string; muted?: boolean; crole?: string; rank?: string; name:
 type Follows = Record<string, { on: boolean; owner?: boolean; role?: string; at: number }>;
 type Member = { host?: boolean; crole?: string; rank?: string; id: string; name: string; uid: string | null };
 type Profile = { rank?: string; uid?: string; username?: string; dob?: string; country?: string; bio?: string; family?: string; gender?: string; account?: boolean; code?: string; ip?: string; email?: string };
-type Line = { mine?: boolean; rank?: string; key: number; name: string; uid: string | null; text: string };
+type Line = { mine?: boolean; rank?: string; key: number; name: string; uid: string | null; text: string; gift?: number };
 
 async function api(path: string, token: string, method = 'GET', body?: object) {
   const res = await fetch(URL_ + path, { method, headers: { Authorization: `Bearer ${token}` }, body: body && JSON.stringify(body) });
@@ -290,7 +291,7 @@ export default function App() {
       {tab === 'Profile' && (
         <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 10, marginBottom: 6 }}>
           <Button title="✏️ Edit profile" onPress={() => setTab('Edit')} />
-          <Button title="🖼 Back cover" onPress={() => pickBack().then((image) => image && api('/api/back', token, 'POST', { image }).then(() => Alert.alert('Back cover', 'Lag gaya'))).catch(fail)} />
+          <Button title="🖼 Back cover" onPress={() => pickBack().then(async (image) => { if (!image) return; await api('/api/back', token, 'POST', { image }); Alert.alert('Back cover', 'Lag gaya'); }).catch(fail)} />
           <UpdatePill update={update} />
         </View>
       )}
@@ -377,7 +378,7 @@ function RoomScreen({ code, room, token, owner, onExit, onGo, onMin, update }: {
   const [note, setNote] = useState('');
   const [bag, setBag] = useState<{ name: string; amount: number; until: number } | null>(null);
   const [banner, setBanner] = useState<{ room: string; amount: string; kind?: string } | null>(null);
-  const [queue, setQueue] = useState<{ key: number; gift: Gift; to: Spot | null }[]>([]);
+  const [queue, setQueue] = useState<{ key: number; gift: Gift; to: Spot | null; n: number; from: { uid?: string; name: string }; got: { uid?: string; name: string } }[]>([]);
   const [typing, setTyping] = useState(false);
   const [atUser, setAtUser] = useState<{ uid: string; name: string } | null>(null);
   const [giftOnly, setGiftOnly] = useState(false);
@@ -446,9 +447,9 @@ function RoomScreen({ code, room, token, owner, onExit, onGo, onMin, update }: {
   const pkv = usePkVoice({ net: live, call, newPc, pkUntil: pk && !pk.team ? pk.until : 0, small: people.length <= P2P_MAX, quiet: roomMuted });
   const pkvNow = useRef(pkv);
   pkvNow.current = pkv;
-  const add = (name: string, uid: string | null, line: string, rank?: string) => {
+  const add = (name: string, uid: string | null, line: string, rank?: string, gift?: number) => {
     const key = ++live.current.key;
-    setLines((old) => [...old.slice(-49), { key, name, uid, text: line, rank }]);
+    setLines((old) => [...old.slice(-49), { key, name, uid, text: line, rank, gift }]);
   };
   // Loudspeaker instead of the quiet earpiece; a headset is still used when plugged in.
   useEffect(() => { InCallManager.start({ media: 'video' }); return () => { InCallManager.stop(); }; }, []);
@@ -557,20 +558,21 @@ function RoomScreen({ code, room, token, owner, onExit, onGo, onMin, update }: {
       if (m.t === 'emoji') {
         const n = Date.now() + Math.random();
         setMicFx((all) => ({ ...all, [m.uid]: { id: m.emoji, n } }));
-        return void setTimeout(() => setMicFx((all) => { if (all[m.uid]?.n !== n) return all; const { [m.uid]: _, ...rest } = all; return rest; }), 2000);
+        return void setTimeout(() => setMicFx((all) => { if (all[m.uid]?.n !== n) return all; const { [m.uid]: _, ...rest } = all; return rest; }), 3200);
       }
       if (m.t === 'gift') {
         const gift = GIFTS[m.gift];
         if (!gift) return;
-        add(m.name, null, `sent ${gift.name} x${m.n} to ${m.to}`, m.rank);
+        add(m.name, m.from || null, `ne ${m.to} ko ${gift.name} x${m.n} gift kiya`, m.rank, gift.id);
         const key = live.current.key;
         const value = gift.price * m.n;
         if (value >= 100000) {
           setBig({ key, text: `🎁 ${m.name} sent ${gift.name} x${m.n} to ${m.to} · ${coins(value)} Ruby` });
           setTimeout(() => setBig((old) => (old?.key === key ? null : old)), 10000);
         }
-        return spotOf(m.uid, (to) => setQueue((q) => [...q.slice(-11), { key, gift, to }]));
+        return spotOf(m.uid, (to) => setQueue((q) => [...q.slice(-11), { key, gift, to, n: m.n, from: { uid: m.from, name: m.name }, got: { uid: m.uid, name: m.to } }]));
       }
+      if (m.t === 'clear') return setLines([]);
       if (m.t !== 'state') return;
       setSeats(m.seats); setPeople(m.people); setLocks(m.locks || []);
       if (m.room) setInfo(m.room);
@@ -663,30 +665,33 @@ function RoomScreen({ code, room, token, owner, onExit, onGo, onMin, update }: {
   // Every room uses one of the designs; the picture keeps its own shape, so nothing is stretched or cut.
   const layout = LAYOUTS[chosen - LAYOUT_BASE] ?? LAYOUTS[0];
   const trophySize = 40;
+  const onMic = seats.map((x) => x?.uid).filter(Boolean) as string[];
+  const show = queue.find((q) => q.gift.tab >= SHOW_TAB);
+  const gone = (key: number) => setQueue((all) => all.filter((x) => x.key !== key));
+  const face = (who: { uid?: string; name: string }) => ({ name: who.name, photo: who.uid ? picture('avatar', who.uid) : null });
+  const clearChat = () => Alert.alert('Messages saaf karein?', 'Room ke sab logon ke liye neeche ke messages hat jayenge.', [{ text: 'Nahi' }, { text: 'Saaf karein', onPress: () => { call('clear').catch(fail); } }]);
   const chairW = Math.min(76, (size.width || 360) / 5 - 2);
   const host = !!people.find((p) => p.uid === read<Profile>('me', {}).uid)?.host;
   const seatView = (i: number) => {
     const seat = seats[i];
     const isHost = i === HOST_SEAT;
-    const art = isHost ? require('./assets/ui/seat_host.png') : require('./assets/ui/seat_user.png');
-    const chairH = chairW * (isHost ? 286 / 272 : 288 / 252);
-    const dp = Math.round(chairW * 0.44);
+    const round = chairW * 0.82;
+    const dp = seat?.uid && worn[seat.uid] ? Math.round(round * 0.74) : Math.round(round * 0.9);
     const speaking = !!seat?.sid && !seat.muted && talking.split(',').includes(seat.sid);
     const photo = seat?.uid ? (isLion(seat.rank) ? <LionDp source={picture('avatar', seat.uid)} size={dp - 4} /> : worn[seat.uid] ? <Avatar source={picture('avatar', seat.uid)} size={dp - 4} frame={worn[seat.uid]} />
       : <Image style={{ width: dp, height: dp, borderRadius: dp / 2 }} source={picture('avatar', seat.uid)} />) : null;
     const fx = seat?.uid ? micFx[seat.uid] : undefined;
+    const locked = !seat && locks.includes(i);
     return (
       <Pressable key={i} style={[{ width: '20%', alignItems: 'center' }, teams && { borderRadius: 14, backgroundColor: i < 5 ? 'rgba(229,57,80,0.45)' : 'rgba(30,136,229,0.45)' }]} onPress={() => live.current.seat === i && myUid ? openPop(myUid) : seat?.uid ? openPop(seat.uid) : setPick(i)}>
-        <View ref={(v) => { seatRefs.current[i] = v; }} collapsable={false} style={{ width: chairW, height: chairH }}>
-          <Image source={art} style={{ width: chairW, height: chairH }} resizeMode="contain" />
-          {seat && <View style={{ position: 'absolute', left: (chairW - dp) / 2, top: chairH * 0.46 - dp / 2, width: dp, height: dp, alignItems: 'center', justifyContent: 'center', borderRadius: dp / 2, borderWidth: speaking ? 2.5 : 0, borderColor: '#2dff88' }}>
-            {photo || <Text style={s.heart}>🎙</Text>}
-          </View>}
-          {!seat && locks.includes(i) && <Text style={[s.heart, { position: 'absolute', alignSelf: 'center', top: chairH * 0.3 }]}>🔒</Text>}
-          {seat && (speaking || seat.muted) && <View style={{ position: 'absolute', right: 0, bottom: 4, width: 22, height: 22, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: seat.muted ? '#d92d4b' : '#12b866' }}><Text style={{ fontSize: 12 }}>{seat.muted ? '🔇' : '🎙'}</Text></View>}
+        <View ref={(v) => { seatRefs.current[i] = v; }} collapsable={false} style={{ width: chairW, height: round + 4, alignItems: 'center', justifyContent: 'center' }}>
+          <View style={{ width: round, height: round, borderRadius: round / 2, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(40,30,60,0.45)', borderWidth: speaking ? 2.5 : 1, borderColor: speaking ? '#2dff88' : isHost ? '#ffd36b' : 'rgba(255,255,255,0.35)' }}>
+            {seat ? photo || <Text style={s.heart}>🎙</Text> : <Text style={{ fontSize: round * 0.38, opacity: 0.75 }}>{locked ? '🔒' : '🎙'}</Text>}
+          </View>
+          {seat && (speaking || seat.muted) && <View style={{ position: 'absolute', right: 2, bottom: 0, width: 20, height: 20, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: seat.muted ? '#d92d4b' : '#12b866' }}><Text style={{ fontSize: 11 }}>{seat.muted ? '🔇' : '🎙'}</Text></View>}
           {fx && <View pointerEvents="none" style={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, alignItems: 'center', justifyContent: 'center' }}><MicEmoji key={fx.n} id={fx.id} size={chairW * 1.08} /></View>}
         </View>
-        <Name rank={seat?.rank} style={s.seatName} lines={1}>{seat?.name || (isHost ? 'Host' : `No. ${i + 1}`)}</Name>
+        <Name rank={seat?.rank} style={s.seatName} lines={1}>{seat?.name || (locked ? 'Locked' : isHost ? 'Host' : String(i + 1))}</Name>
         {score && seat?.uid && <ScoreBox points={score.points[seat.uid] || 0} />}
       </Pressable>
     );
@@ -707,18 +712,22 @@ function RoomScreen({ code, room, token, owner, onExit, onGo, onMin, update }: {
       <View ref={rootRef} collapsable={false} style={[s.shade, { backgroundColor: '#0d0620' }]} onLayout={(e) => setSize(e.nativeEvent.layout)}>
         <Image source={layout.image} style={StyleSheet.absoluteFill as object} resizeMode="cover" />
         <View style={s.header}>
-          <Pressable onPress={() => setAbout(true)}><Image style={s.cover} source={roomPic(info.id)} /></Pressable>
-          <View style={{ flex: 1 }}>
-            <Text style={s.bold} numberOfLines={1}>{FLAGS[info.country || ''] || '🌍'} {info.name}</Text>
-            {info.id.length === 3 ? <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}><RoomNumber id={info.id} size={18} /><Text style={s.dim}>👥 {people.length}</Text></View> : <Text style={s.dim}>ID {info.no || '…'}  👥 {people.length}</Text>}
-          </View>
-          {!myRoom.owner && <Pressable hitSlop={8} onPress={tapHeart}><Text style={{ fontSize: 24 }}>{followed ? '❤️' : '🖤'}</Text></Pressable>}
+          <Pressable onPress={() => setAbout(true)} style={s.plate}>
+            <Image style={s.cover} source={roomPic(info.id)} />
+            <View style={{ flex: 1 }}>
+              <RunningName text={`${FLAGS[info.country || ''] || '🌍'} ${info.name}`} />
+              {info.id.length === 3 ? <RoomNumber id={info.id} size={15} /> : <Text style={[s.dim, { fontSize: 11 }]}>ID:{info.no || '…'}</Text>}
+            </View>
+          </Pressable>
+          <View style={{ flex: 1 }} />
+          {!myRoom.owner && <Pressable hitSlop={8} onPress={tapHeart}><Text style={{ fontSize: 22 }}>{followed ? '❤️' : '🖤'}</Text></Pressable>}
+          <Pressable hitSlop={8} onPress={() => shareRoom(info.name, info.no || info.id.slice(0, 6))}><Text style={s.icon}>↗</Text></Pressable>
           <Pressable onPress={() => setMenu('main')}><Image style={s.tool} source={require('./assets/ui/gear.png')} /></Pressable>
           <Pressable onPress={() => setPower(true)}><Image style={s.tool} source={require('./assets/ui/leave.png')} /></Pressable>
         </View>
-        <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: 'rgba(255,255,255,0.35)', marginTop: 6 }} />
-        <View style={{ height: 46 }}>
-          <Trophy total={trophy} top={4} size={trophySize} load={() => call('board')} photo={(uid) => picture('avatar', uid)} />
+        <View style={{ height: 52, flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center' }}>
+          <Trophy total={trophy} top={12} size={trophySize} load={() => call('board')} photo={(uid) => picture('avatar', uid)} />
+          <PeopleStrip onMic={onMic} people={people} photo={(uid) => picture('avatar', uid)} open={setWho} code={(uid) => api(`/api/profile/${uid}?room=${room.id}`, token).then((x: { code?: string }) => x.code || uid)} />
         </View>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', rowGap: 14, marginHorizontal: -6 }}>{seats.map((_, i) => seatView(i))}</View>
         {called && <Pressable style={s.button} onPress={() => { const c = called; setCalled(null); take(c.seat).catch(fail); }}><Text style={s.bold}>🎙 {called.from} invited you to mic {called.seat + 1}. Accept</Text></Pressable>}
@@ -729,12 +738,14 @@ function RoomScreen({ code, room, token, owner, onExit, onGo, onMin, update }: {
         {ask !== '' && !playing && <Pressable style={s.button} onPress={() => call('pkaccept').then(() => setAsk('')).catch(fail)}><Text style={s.bold}>⚔️ PK invite. Tap to accept</Text></Pressable>}
         <BagTop bag={bag} banner={banner} go={onGo} grab={() => call('grab').catch(fail)} />
         {update.ready && <Pressable style={s.button} onPress={update.apply}><Text style={s.bold}>🚀 Update now</Text></Pressable>}
+        {(mod || boss) && <Pressable hitSlop={8} onPress={clearChat} style={s.basket}><Text style={{ fontSize: 17 }}>🗑️</Text></Pressable>}
         <ScrollView style={{ flex: 1 }}>
           {lines.map((line) => (
             <Reveal key={line.key}>
             <View style={[s.line, line.mine && { borderWidth: 2, borderColor: '#ffd36b', backgroundColor: 'rgba(179,36,107,0.6)' }]}>
               {line.uid && <Pressable onPress={() => setWho(line.uid!)}><Image style={s.small} source={picture('avatar', line.uid)} /></Pressable>}
               <Text style={[s.chatText, { flexShrink: 1 }]}><Name rank={line.rank} style={s.name}>{`${line.name} `}</Name>{line.text}</Text>
+              {line.gift !== undefined && GIFTS[line.gift] && <Image source={GIFTS[line.gift].image} style={{ width: 40, height: 40 }} resizeMode="contain" />}
             </View>
             </Reveal>
           ))}
@@ -835,7 +846,10 @@ function RoomScreen({ code, room, token, owner, onExit, onGo, onMin, update }: {
             </View>
           </Modal>
         )}
-        {queue.map((q, i) => <GiftFx key={q.key} gift={q.gift} to={q.to} quiet={i > 0} done={() => setQueue((all) => all.filter((x) => x.key !== q.key))} />)}
+        {queue.filter((q) => q.gift.tab < SHOW_TAB).map((q, i) => <GiftFx key={q.key} gift={q.gift} to={q.to} quiet={roomMuted || i > 0} done={() => gone(q.key)} />)}
+        {show && (show.gift.video
+          ? <RoyalGift key={show.key} video={show.gift.video} quiet={roomMuted} done={() => gone(show.key)} />
+          : <GiftShow key={show.key} gift={show.gift} count={show.n} from={face(show.from)} to={face(show.got)} quiet={roomMuted} done={() => gone(show.key)} />)}
       </View>
       <Modal visible={!!edit} transparent animationType="slide" onRequestClose={() => setEdit(null)}>
         {edit && (
@@ -887,7 +901,9 @@ const s = StyleSheet.create({
   tag: { color: '#fff', backgroundColor: 'rgba(0,0,0,0.5)', alignSelf: 'flex-start', borderRadius: 8, paddingHorizontal: 6, margin: 4 },
   floating: { position: 'absolute', right: 8, bottom: 12, backgroundColor: '#b3246b', borderRadius: 28, padding: 16 },
   header: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  cover: { width: 40, height: 40, borderRadius: 12, backgroundColor: '#2a1745' },
+  plate: { width: '56%', flexDirection: 'row', alignItems: 'center', gap: 7, padding: 3, paddingRight: 10, borderRadius: 26, backgroundColor: 'rgba(0,0,0,0.45)' },
+  basket: { alignSelf: 'flex-start', marginTop: 6, width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.5)' },
+  cover: { width: 40, height: 40, borderRadius: 20, backgroundColor: '#2a1745' },
   seat: { width: '25%', alignItems: 'center', marginBottom: 10 },
   circle: { width: 48, height: 48, borderRadius: 24, borderWidth: 2, borderColor: '#ffd36b', backgroundColor: 'rgba(52,22,70,0.8)', alignItems: 'center', justifyContent: 'center' },
   heart: { color: '#ffd36b', fontSize: 22 },
