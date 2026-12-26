@@ -456,7 +456,7 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
   const chosen = info.background || 0;
   // Every room uses one of the designs; the picture keeps its own shape, so nothing is stretched or cut.
   const layout = LAYOUTS[chosen - LAYOUT_BASE] ?? LAYOUTS[0];
-  const artHeight = size.width / layout.ratio;
+  const artHeight = size.height;
   const order = teams && seats.length >= 8 ? [0, 1, 4, 5, 2, 3, 6, 7] : seats.map((_, i) => i);
   const seatView = (i: number, place?: object) => {
     const seat = seats[i];
@@ -483,7 +483,7 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
   return (
     <View style={s.fill}>
       <View style={[s.shade, { backgroundColor: '#0d0620' }]} onLayout={(e) => setSize(e.nativeEvent.layout)}>
-        <Image source={layout.image} style={{ position: 'absolute', top: 0, left: 0, width: size.width, height: artHeight }} />
+        <Image source={layout.image} style={{ position: 'absolute', top: 0, left: 0, width: size.width, height: artHeight }} resizeMode="stretch" />
         <View style={s.header}>
           <Pressable onPress={() => setAbout(true)}><Image style={s.cover} source={picture('cover', info.id)} /></Pressable>
           <View style={{ flex: 1 }}>
@@ -494,16 +494,15 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
           <Pressable onPress={() => setPower(true)}><Image style={s.tool} source={require('./assets/ui/leave.png')} /></Pressable>
         </View>
         <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: 'rgba(255,255,255,0.35)', marginTop: 6 }} />
-        {club && <ClubTrophy club={club} load={() => api('/api/club/top', token, 'POST', { room: room.id }).then((list: Gifter[]) => { if (list.length) framesFor(list.map((g) => g.uid), (ids) => api(`/api/worn?u=${ids}`, token)).then((w) => setWorn((old) => ({ ...old, ...w }))).catch(() => {}); return list; })} face={(g, size) => <Avatar source={picture('avatar', g.uid)} size={size} frame={worn[g.uid] || ''} />} />}
+        <View onLayout={(e) => setAreaY(e.nativeEvent.layout.y)} style={{ height: Math.max(0, Math.max(...order.map((_, pos) => layout.seats[pos]?.[1] ?? 0)) * artHeight - areaY + 48) }}>
+          {order.slice(0, layout.seats.length).map((i, pos) => seatView(i, { position: 'absolute', width: 72, marginBottom: 0, left: layout.seats[pos][0] * size.width - 46, top: layout.seats[pos][1] * artHeight - areaY - 28 }))}
+        </View>
         {called && <Pressable style={s.button} onPress={() => { const c = called; setCalled(null); take(c.seat).catch(fail); }}><Text style={s.bold}>🎙 {called.from} invited you to mic {called.seat + 1}. Accept</Text></Pressable>}
         {pk && <PkBoard pk={pk} mod={mod} end={() => call('pkend').catch(() => {})} stop={() => call('pkstop').catch(fail)} />}
         {big && <Marquee key={big.key} text={big.text} />}
         {ask !== '' && !playing && <Pressable style={s.button} onPress={() => call('pkaccept').then(() => setAsk('')).catch(fail)}><Text style={s.bold}>⚔️ PK invite. Tap to accept</Text></Pressable>}
         <BagTop bag={bag} banner={banner} go={onGo} grab={() => call('grab').catch(fail)} />
         {update.ready && <Pressable style={s.button} onPress={update.apply}><Text style={s.bold}>🚀 Update now</Text></Pressable>}
-        <View onLayout={(e) => setAreaY(e.nativeEvent.layout.y)} style={{ height: Math.max(0, Math.max(...order.map((_, pos) => layout.seats[pos]?.[1] ?? 0)) * artHeight - areaY + 48) }}>
-          {order.slice(0, layout.seats.length).map((i, pos) => seatView(i, { position: 'absolute', width: 72, marginBottom: 0, left: layout.seats[pos][0] * size.width - 46, top: layout.seats[pos][1] * artHeight - areaY - 28 }))}
-        </View>
         <ScrollView style={{ flex: 1 }}>
           {lines.map((line) => (
             <Reveal key={line.key}>
