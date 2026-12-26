@@ -70,8 +70,14 @@ async function pickImage() {
   const image = await ImageManipulator.manipulate(r.assets[0].uri).resize({ width: 240 }).renderAsync();
   return (await image.saveAsync({ base64: true, compress: 0.6, format: SaveFormat.JPEG })).base64;
 }
+async function pickBack() {
+  const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: true, aspect: [2, 1] });
+  if (r.canceled) return;
+  const image = await ImageManipulator.manipulate(r.assets[0].uri).resize({ width: 600 }).renderAsync();
+  return (await image.saveAsync({ base64: true, compress: 0.55, format: SaveFormat.JPEG })).base64;
+}
 const fail = (e: any) => Alert.alert('Problem', String(e.message || e));
-const picture = (kind: 'avatar' | 'cover', id: string) => ({ uri: `${URL_}/api/${kind}/${id}?v=${imageNo(id)}` });
+const picture = (kind: 'avatar' | 'cover' | 'back', id: string) => ({ uri: `${URL_}/api/${kind}/${id}?v=${imageNo(id)}` });
 // Official and CS rooms have their own fixed picture; other rooms use the uploaded cover.
 const roomPic = (id: string) => CLUB_PIC[id] ?? picture('cover', id);
 
@@ -284,6 +290,7 @@ export default function App() {
       {tab === 'Profile' && (
         <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 10, marginBottom: 6 }}>
           <Button title="✏️ Edit profile" onPress={() => setTab('Edit')} />
+          <Button title="🖼 Back cover" onPress={() => pickBack().then((image) => image && api('/api/back', token, 'POST', { image }).then(() => Alert.alert('Back cover', 'Lag gaya'))).catch(fail)} />
           <UpdatePill update={update} />
         </View>
       )}
@@ -752,7 +759,7 @@ function RoomScreen({ code, room, token, owner, onExit, onGo, onMin, update }: {
             </View>
           </Pressable>
         )}
-        {who !== '' && <ProfileCard key={who} uid={who} photo={picture('avatar', who)} frame={worn[who]} self={who === myUid} leave={onExit} report={(reason) => api('/api/report', token, 'POST', { uid: who, reason })} mention={(name) => { setAtUser({ uid: who, name }); setText(`@${name} `); setWho(''); setTyping(true); }} load={() => api(`/api/profile/${who}?room=${room.id}`, token)} close={() => setWho('')} follow={() => api('/api/follow', token, 'POST', { uid: who })}
+        {who !== '' && <ProfileCard key={who} uid={who} back={picture('back', who)} photo={picture('avatar', who)} frame={worn[who]} self={who === myUid} leave={onExit} report={(reason) => api('/api/report', token, 'POST', { uid: who, reason })} mention={(name) => { setAtUser({ uid: who, name }); setText(`@${name} `); setWho(''); setTyping(true); }} load={() => api(`/api/profile/${who}?room=${room.id}`, token)} close={() => setWho('')} follow={() => api('/api/follow', token, 'POST', { uid: who })}
           gift={who !== myUid && people.some((p) => p.uid === who) ? () => { setGiftTo(who); setGiftOnly(true); setGifts(true); setWho(''); } : undefined}
           drop={seats.some((x) => x?.uid === who) && (boss || ((POWER[myRole] || 0) > (POWER[people.find((p) => p.uid === who)?.crole || ''] || 0) && !people.find((p) => p.uid === who)?.rank?.startsWith('owner'))) ? () => { call('drop', { uid: who }).catch(fail); setWho(''); } : undefined}
           deputy={!owner} setRole={(owner || myRole === 'deputy') && who !== room.id && who !== myUid ? (role) => api('/api/club/role', token, 'POST', { uid: who, role, room: room.id }).then(() => call('roles')) : undefined} makeOfficial={(remove) => api('/api/official', token, 'POST', { uid: who, remove })} />}

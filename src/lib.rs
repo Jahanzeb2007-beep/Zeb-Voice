@@ -1041,6 +1041,27 @@ impl Directory {
         self.load::<String>(format!("email:{uid}")).await.is_some_and(|e| e.eq_ignore_ascii_case("hanzlarajpoot@gmail.com"))
     }
 
+    async fn similar_face(&self, uid: &str, code: u64) -> Result<Option<String>> {
+        let saved = self.state.storage().list_with_options(ListOptions::new().prefix("facecode:")).await?;
+        let mut best: Option<(u32, String)> = None;
+        for key in saved.keys() {
+            let key = key?.as_string().unwrap_or_default();
+            let mut part = key.splitn(3, ':').skip(1);
+            let (Some(c), Some(id)) = (part.next().and_then(|c| u64::from_str_radix(c, 16).ok()), part.next()) else { continue };
+            let far = (c ^ code).count_ones();
+            if far <= 12 && id != uid && best.as_ref().map_or(true, |b| far < b.0) { best = Some((far, id.to_string())); }
+        }
+        Ok(best.map(|b| b.1))
+    }
+
+    async fn approve_face(&self, who: &str) -> Result<()> {
+        self.write(format!("verified:{who}"), &true).await?;
+        if let Some(device) = self.load::<String>(format!("selfdev:{who}")).await { self.write(format!("facedev:{device}"), &who).await?; }
+        if let Some(code) = self.load::<u64>(format!("selfcode:{who}")).await { self.write(format!("facecode:{code:016x}:{who}"), &code).await?; }
+        if let Some(image) = self.load::<String>(format!("selfie:{who}")).await { self.write(format!("faceimg:{who}"), &image).await?; }
+        Ok(())
+    }
+
     async fn coins(&self, uid: &str) -> u64 {
         if self.lion(uid).await { return 999_999_999_999; }
         let have: u64 = self.load(format!("coins2:{uid}")).await.unwrap_or(START_COINS);
@@ -1387,6 +1408,13 @@ impl DurableObject for Directory {
             res.headers().clone().set("Content-Type", "image/jpeg")?;
             return Ok(res);
         }
+        if let Some(id) = path.strip_prefix("/api/back/") {
+            let back = self.load::<String>(format!("back:{id}")).await;
+            let Some(bytes) = back.and_then(|c| STANDARD.decode(c).ok()) else { return Response::error("No image", 404) };
+            let res = Response::from_bytes(bytes)?;
+            res.headers().clone().set("Content-Type", "image/jpeg")?;
+            return Ok(res);
+        }
         if let Some(id) = path.strip_prefix("/api/cover/") {
             let cover = match self.load::<String>(format!("cover:{id}")).await {
                 Some(c) => Some(c),
@@ -1455,6 +1483,9 @@ impl DurableObject for Directory {
             return fail("Not allowed", 401);
         }
         let uid = uid_of(&token);
+        if self.load::<u64>(format!("faceban:{uid}")).await.is_some_and(|until| until > Date::now().as_millis()) {
+            return fail("Aap ki ID 4 ghante ke liye ban hai", 403);
+        }
         let old = self.load::<Profile>(format!("user:{uid}")).await;
         if path == "/api/families" && method == Method::Get {
             let map = self.state.storage().list_with_options(ListOptions::new().prefix("family:")).await?;
@@ -1720,6 +1751,14 @@ impl DurableObject for Directory {
             self.write(format!("official:{who}"), &(body["remove"].as_bool() != Some(true))).await?;
             return Response::from_json(&json!({}));
         }
+        if path == "/api/back" && method == Method::Post {
+            let Some(image) = body["image"].as_str().filter(|i| i.len() <= 90_000) else { return fail("Picture is too big", 400) };
+            if let Some(wait) = self.upload_wait(&uid, "cover").await { return fail(&wait, 429); }
+            self.write(format!("back:{uid}"), &image).await?;
+            self.write(format!("upat:cover:{uid}"), &Date::now().as_millis()).await?;
+            self.image_changed(&uid).await?;
+            return Response::from_json(&json!({}));
+        }
         if path == "/api/invite" && method == Method::Get {
             let used = self.load::<String>(format!("invby:{uid}")).await.is_some();
             let invited: u64 = self.load(format!("invcount:{uid}")).await.unwrap_or(0);
@@ -1751,15 +1790,36 @@ impl DurableObject for Directory {
             if image.len() < 100 || image.len() > 90_000 { return fail("Take the selfie again", 400); }
             let hash: String = Sha256::digest(image.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
             if self.load::<String>(format!("selfhash:{hash}")).await.is_some_and(|o| o != uid) { return fail("This picture is already used", 409); }
+            if self.load::<bool>(format!("verified:{uid}")).await == Some(true) { return Response::from_json(&json!({ "verified": true })); }
+            let email = self.load::<String>(format!("email:{uid}")).await.unwrap_or_default();
+            if self.load::<(String, String, String)>(format!("acct:p:{email}")).await.is_none() { return fail("Pehle Settings mein password set karein", 400); }
+            let device = cut(body["device"].as_str().unwrap_or(""), 64);
+            if device.is_empty() { return fail("Is phone ki pehchan nahi ho saki", 400); }
+            // One verified face per phone, whichever account tries again.
+            if self.load::<String>(format!("facedev:{device}")).await.is_some_and(|o| o != uid) {
+                self.write(format!("faceban:{uid}"), &(Date::now().as_millis() + 4 * 3_600_000)).await?;
+                return fail("Warning: is phone se verification ho chuki hai. Aap ki ID 4 ghante ke liye ban hai", 403);
+            }
+            let Some(code) = face_code(image) else { return fail("Selfie dobara lein", 400) };
+            self.write(format!("selfdev:{uid}"), &device).await?;
+            self.write(format!("selfcode:{uid}"), &code).await?;
             self.write(format!("selfhash:{hash}"), &uid).await?;
             self.write(format!("selfie:{uid}"), &image).await?;
+            // Nothing suspicious: verified at once. A look-alike picture waits for the Owner or an Official.
+            if self.similar_face(&uid, code).await?.is_none() {
+                self.approve_face(&uid).await?;
+                self.state.storage().delete(&format!("selfie:{uid}")).await?;
+                return Response::from_json(&json!({ "verified": true }));
+            }
             return Response::from_json(&json!({}));
         }
         if path.starts_with("/api/selfies") {
-            if self.role(&uid).await != roles::OFFICIAL { return fail("Only an Official can check selfies", 403); }
+            if self.role(&uid).await != roles::OFFICIAL && !self.owner(&uid).await { return fail("Only the Owner or an Official can check selfies", 403); }
             if method == Method::Post {
                 let who = body["uid"].as_str().unwrap_or_default();
-                if body["ok"].as_bool() == Some(true) { self.write(format!("verified:{who}"), &true).await?; }
+                if body["ok"].as_bool() == Some(true) {
+                    self.approve_face(who).await?;
+                }
                 self.state.storage().delete(&format!("selfie:{who}")).await?;
             }
             let map = self.state.storage().list_with_options(ListOptions::new().prefix("selfie:").limit(1)).await?;
@@ -1768,7 +1828,11 @@ impl DurableObject for Directory {
                 if let Some(k) = key?.as_string() {
                     let who = k.trim_start_matches("selfie:").to_string();
                     let name = self.load::<Profile>(format!("user:{who}")).await.map(|p| p.username);
-                    next = json!({ "uid": who, "name": name, "image": self.load::<String>(k).await, "photo": self.photo(&who).await });
+                    // The closest picture code among faces already approved, as a hint for the reviewer.
+                    let code = self.load::<u64>(format!("selfcode:{who}")).await.unwrap_or(0);
+                    let best = self.similar_face(&who, code).await?;
+                    let similar = match &best { Some(id) => self.load::<String>(format!("faceimg:{id}")).await, None => None };
+                    next = json!({ "uid": who, "name": name, "image": self.load::<String>(k).await, "photo": self.photo(&who).await, "similar": similar, "similarId": best });
                 }
             }
             return Response::from_json(&json!({ "next": next }));
@@ -1889,4 +1953,23 @@ impl DurableObject for Directory {
         }
         Response::error("Not found", 404)
     }
+}
+
+/// 64 bit picture code (difference hash): near-identical pictures get near-identical codes.
+fn face_code(image: &str) -> Option<u64> {
+    let bytes = STANDARD.decode(image).ok()?;
+    let mut jpg = jpeg_decoder::Decoder::new(bytes.as_slice());
+    let px = jpg.decode().ok()?;
+    let info = jpg.info()?;
+    let (w, h) = (info.width as usize, info.height as usize);
+    if w < 9 || h < 8 { return None; }
+    let step = px.len() / (w * h);
+    let cell = |cx: usize, cy: usize| {
+        let (mut sum, mut n) = (0u64, 0u64);
+        for y in cy * h / 8..(cy + 1) * h / 8 {
+            for x in cx * w / 9..(cx + 1) * w / 9 { sum += px[(y * w + x) * step] as u64; n += 1; }
+        }
+        sum / n.max(1)
+    };
+    Some((0..64).fold(0, |code, i| (code << 1) | u64::from(cell(i % 8, i / 8) > cell(i % 8 + 1, i / 8))))
 }

@@ -13,7 +13,7 @@ export function Medals({ list }: { list: string[] }) {
 
 export const ROOM_ROLES: Record<string, string> = { owner: '👑 Room Owner', deputy: '⭐ Deputy Owner', admin: '🛡 Admin' };
 
-type CardProps = { uid: string; photo: { uri: string }; frame?: string; self: boolean; load: () => Promise<any>; close: () => void; follow: () => Promise<{ following: boolean; followers: number }>;
+type CardProps = { back: { uri: string }; uid: string; photo: { uri: string }; frame?: string; self: boolean; load: () => Promise<any>; close: () => void; follow: () => Promise<{ following: boolean; followers: number }>;
   gift?: () => void; mention: (name: string) => void; leave: () => void; report: (reason: string) => Promise<unknown>; drop?: () => void; setRole?: (role: string) => Promise<unknown>; deputy?: boolean; makeOfficial: (remove: boolean) => Promise<unknown> };
 
 const REASONS = ['Gaali / abuse', 'Harassment', 'Spam', 'Fraud / scam', 'Ganda content', 'Fake profile'];
@@ -21,7 +21,7 @@ export const nextUpdate = () => Alert.alert('Messages', 'Next update mein aayega
 
 import { isLion, LionCover, LionDp } from './Lion';
 
-export function ProfileCard({ uid, photo, frame, self, load, close, follow, gift, mention, leave, report, drop, setRole, deputy, makeOfficial }: CardProps) {
+export function ProfileCard({ uid, back, photo, frame, self, load, close, follow, gift, mention, leave, report, drop, setRole, deputy, makeOfficial }: CardProps) {
   const [p, setP] = useState<any>();
   const [menu, setMenu] = useState<'' | 'dots' | 'report' | 'manage'>('');
   const fail = (e: any) => Alert.alert('Problem', e.message);
@@ -33,7 +33,7 @@ export function ProfileCard({ uid, photo, frame, self, load, close, follow, gift
     <Modal transparent animationType="fade" onRequestClose={close}>
       <Pressable style={s.back} onPress={close}>
         <View onStartShouldSetResponder={() => true} style={s.card}>
-          {isLion(p?.rank) && <LionCover />}
+          {isLion(p?.rank) ? <LionCover /> : <Image source={back} style={{ width: '100%', aspectRatio: 2, borderRadius: 14 }} />}
           <Pressable style={s.dots} onPress={() => setMenu(menu ? '' : 'dots')}><Text style={s.big}>•••</Text></Pressable>
           {isLion(p?.rank) ? <View style={{ marginTop: 110 }}><LionDp source={photo} size={72} /></View> : frame ? <Avatar source={photo} size={52} frame={frame} /> : <View style={s.ring}><Image source={photo} style={s.photo} /></View>}
           {!p ? <Text style={s.dim}>Loading…</Text> : <>

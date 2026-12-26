@@ -52,18 +52,32 @@ export function useLive({ net, call, people, myUid, quiet }: Args) {
     Object.keys(r.out).filter((k) => k.endsWith(':music')).forEach((k) => drop(r.out, k));
     call('music', { on: false }).catch(() => {});
   };
-  const startMusic = async () => {
-    if (r.song) return stopMusic();
+  // The playlist stays on this phone only.
+  const listFile = new File(Paths.document, 'playlist.json');
+  const [list, setList] = useState<{ name: string; uri: string }[]>([]);
+  useEffect(() => { if (listFile.exists) listFile.text().then((t) => setList(JSON.parse(t))).catch(() => {}); }, []);
+  const addMusic = async () => {
     const picked = await File.pickFileAsync({ mimeTypes: 'audio/*' });
     if (picked.canceled) return;
-    const file = picked.result;
+    const from = picked.result;
+    if ((from.size || 0) > MAX_SONG) throw new Error('Gaana 8 MB se chhota chunein');
+    const copy = new File(Paths.document, `${Date.now()}.${from.name.split('.').pop()}`);
+    await from.copy(copy);
+    const next = [...list, { name: from.name, uri: copy.uri }];
+    listFile.write(JSON.stringify(next));
+    setList(next);
+  };
+  const startMusic = async (at: number) => {
+    stopMusic();
+    const file = new File(list[at].uri);
+    const name = list[at].name;
     if ((file.size || 0) > MAX_SONG) throw new Error('Gaana 8 MB se chhota chunein');
     const data = await file.base64();
     await call('music', { on: true });
-    r.song = { name: file.name, data, at: Date.now() };
-    setSong(file.name);
+    r.song = { name, data, at: Date.now() };
+    setSong(name);
     const p = play(file.uri, 0);
-    p.addListener('playbackStatusUpdate', (s) => { if (s.didJustFinish) stopMusic(); });
+    p.addListener('playbackStatusUpdate', (s) => { if (!s.didJustFinish) return; stopMusic(); if (list.length > 1) startMusic((at + 1) % list.length).catch(fail); });
   };
 
   // Publisher side: sends the song file in small parts, waiting when the line is full.
@@ -136,7 +150,7 @@ export function useLive({ net, call, people, myUid, quiet }: Args) {
     [...Object.values<any>(r.out), ...Object.values<any>(r.inn)].forEach((pc) => pc.close());
   }, []);
 
-  return { song, signal, stop: stopMusic, toggleMusic: () => startMusic().catch(fail), musicTaken: !!people.find((p) => p.music && p !== me) };
+  return { song, signal, stop: stopMusic, list, add: () => addMusic().catch(fail), play: (at: number) => startMusic(at).catch(fail), musicTaken: !!people.find((p) => p.music && p !== me) };
 }
 
 type Live = ReturnType<typeof useLive>;
@@ -144,11 +158,17 @@ const label = { color: '#fff', fontSize: 11, fontWeight: '700' as const, positio
 
 // Right side, just above the gift button.
 export function LiveButtons({ live, seated }: { live: Live; seated: boolean }) {
+  const [open, setOpen] = useState(false);
   const need = () => Alert.alert('Zeb Voice', 'Pehle mic seat par baithein');
   return (
     <View style={{ position: 'absolute', right: 10, bottom: 80, alignItems: 'flex-end', gap: 8, zIndex: 15, elevation: 15 }}>
+      {open && seated && <View style={{ width: 220, backgroundColor: '#161c3d', borderRadius: 16, padding: 12, gap: 10 }}>
+        {live.list.map((x, i) => <Pressable key={x.uri} onPress={() => { setOpen(false); live.play(i); }}><Text numberOfLines={1} style={{ color: '#fff' }}>▶ {x.name}</Text></Pressable>)}
+        {!!live.song && <Pressable onPress={live.stop}><Text style={{ color: '#ff6b81' }}>⏹ Band karein</Text></Pressable>}
+        <Pressable onPress={live.add}><Text style={{ color: '#ffd36b', fontWeight: '800' }}>＋ Add music</Text></Pressable>
+      </View>}
       {!!live.song && <Text numberOfLines={1} style={{ color: '#fff', fontSize: 11, maxWidth: 160, backgroundColor: 'rgba(0,0,0,0.6)', borderRadius: 8, padding: 4 }}>🎵 {live.song}</Text>}
-      <Pressable onPress={live.musicTaken ? () => Alert.alert('Music', 'Is room mein pehle se gaana chal raha hai') : seated ? live.toggleMusic : need}>
+      <Pressable onPress={live.musicTaken ? () => Alert.alert('Music', 'Is room mein pehle se gaana chal raha hai') : seated ? () => setOpen(!open) : need}>
         <Image source={require('./assets/ui/music.png')} style={{ width: 46, height: 46, opacity: live.musicTaken ? 0.45 : 1 }} />
       </Pressable>
     </View>

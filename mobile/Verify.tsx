@@ -5,6 +5,8 @@ import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { Pressable } from './Motion';
 import { read } from './cache';
 
+import * as Application from 'expo-application';
+
 export type Request = (path: string, method?: string, body?: object) => Promise<any>;
 const fail = (e: any) => Alert.alert('Problem', e.message);
 
@@ -22,8 +24,8 @@ export function Verify({ request }: { request: Request }) {
     const shot = await ImagePicker.launchCameraAsync({ cameraType: ImagePicker.CameraType.front, quality: 0.8 });
     if (shot.canceled) return;
     const small = await (await ImageManipulator.manipulate(shot.assets[0].uri).resize({ width: 480 }).renderAsync()).saveAsync({ base64: true, compress: 0.6, format: SaveFormat.JPEG });
-    await request('/api/selfie', 'POST', { image: small.base64 });
-    Alert.alert('Zeb Voice', 'Selfie sent. The blue tick shows after an Official approves it.');
+    const r = await request('/api/selfie', 'POST', { image: small.base64, device: Application.getAndroidId() });
+    Alert.alert('Zeb Voice', r?.verified ? 'Verified! Tick lag gaya.' : 'Selfie sent. The blue tick shows after an Official approves it.');
   };
   const load = async () => {
     const r = await request('/api/selfies');
@@ -41,6 +43,7 @@ export function Verify({ request }: { request: Request }) {
           <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 8 }}>
             {[next.photo, next.image].map((x, i) => x && <Image key={i} source={{ uri: `data:image/jpeg;base64,${x}` }} style={{ width: 130, height: 170, borderRadius: 14 }} />)}
           </View>
+          {next.similar && <View style={{ alignItems: 'center' }}><Text style={{ color: '#ffb300', textAlign: 'center' }}>Warning: milti julti tasveer pehle se verified hai (ID {next.similarId})</Text><Image source={{ uri: `data:image/jpeg;base64,${next.similar}` }} style={{ width: 130, height: 170, borderRadius: 14 }} /></View>}
           {button('Approve', '#2e9e5b', () => decide(true))}
           {button('Reject', '#d0435b', () => decide(false))}
         </View>
