@@ -13,7 +13,7 @@ VC=${VC:-1} node -e "
 const f=require('fs'),j=require('./app.json');
 Object.assign(j.expo,{name:'Zeb Voice',slug:'zeb-voice',
   runtimeVersion:'3', // change only when native code or packages change (then a new APK is needed)
-  updates:{url:'https://zeb-voice.03440512068j.workers.dev/ota/manifest.json',checkAutomatically:'ON_LOAD',fallbackToCacheTimeout:0}});
+  updates:{url:'https://zeb-voice.03440512068j.workers.dev/ota/manifest-3.json',checkAutomatically:'ON_LOAD',fallbackToCacheTimeout:0}});
 Object.assign(j.expo.android,{package:'com.zeb.voice',versionCode:Number(process.env.VC),permissions:['RECORD_AUDIO','CAMERA','MODIFY_AUDIO_SETTINGS','ACCESS_NETWORK_STATE','CHANGE_NETWORK_STATE','ACCESS_WIFI_STATE']});
 f.writeFileSync('app.json',JSON.stringify(j))"
 npx tsc --noEmit

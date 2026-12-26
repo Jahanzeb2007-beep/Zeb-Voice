@@ -14,6 +14,6 @@ const launchAsset = add(meta.bundle, 'bundle', 'application/javascript');
 const assets = meta.assets.map((a) => add(a.path, a.ext, types[a.ext] || 'application/octet-stream'));
 const h = hash(launchAsset.hash + assets.map((a) => a.hash).join(), 'sha256', 'hex');
 const id = `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
-fs.writeFileSync('site/ota/manifest.json', JSON.stringify({ id, createdAt: new Date().toISOString(), runtimeVersion: '3', launchAsset, assets, metadata: {}, extra: {} }));
-fs.writeFileSync('site/_headers', '/ota/manifest.json\n  expo-protocol-version: 1\n  expo-sfv-version: 0\n  cache-control: no-cache\n');
+fs.writeFileSync('site/ota/manifest-3.json', JSON.stringify({ id, createdAt: new Date().toISOString(), runtimeVersion: '3', launchAsset, assets, metadata: {}, extra: {} }));
+fs.writeFileSync('site/_headers', '/ota/manifest-3.json\n  expo-protocol-version: 1\n  expo-sfv-version: 0\n  cache-control: no-cache\n');
 console.log(`Update ${id}: ${assets.length} assets`);

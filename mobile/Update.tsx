@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Alert, Animated, AppState, Pressable, Text } from 'react-native';
 import * as Updates from 'expo-updates';
 import { BUILD } from './build';
+import { read, save } from './cache';
 
 // Downloads a new version silently. It applies at once outside a room; inside a room the user chooses.
 export function useAutoUpdate(inRoom: boolean) {
@@ -13,7 +14,11 @@ export function useAutoUpdate(inRoom: boolean) {
     busy.current = true;
     try {
       if (!(await Updates.checkForUpdateAsync()).isAvailable) return ready;
-      await Updates.fetchUpdateAsync();
+      const got = await Updates.fetchUpdateAsync();
+      // An update that was already applied once but did not start is never reloaded again (no restart loop).
+      const id = (got.manifest as { id?: string } | undefined)?.id || '';
+      if (!got.isNew || (id && read('tried', '') === id)) return ready;
+      save('tried', id);
       setReady(true);
       return true;
     } finally { busy.current = false; }
