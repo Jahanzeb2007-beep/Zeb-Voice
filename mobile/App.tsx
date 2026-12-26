@@ -496,6 +496,10 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
         <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: 'rgba(255,255,255,0.35)', marginTop: 6 }} />
         <View onLayout={(e) => setAreaY(e.nativeEvent.layout.y)} style={{ height: Math.max(0, Math.max(...order.map((_, pos) => layout.seats[pos]?.[1] ?? 0)) * artHeight - areaY + 48) }}>
           {order.slice(0, layout.seats.length).map((i, pos) => seatView(i, { position: 'absolute', width: 72, marginBottom: 0, left: layout.seats[pos][0] * size.width - 46, top: layout.seats[pos][1] * artHeight - areaY - 28 }))}
+          {/* Room gifting trophy, left of the first mic */}
+          <Pressable hitSlop={8} onPress={() => Alert.alert('Coming soon', 'This feature is coming in the next update.')} style={{ position: 'absolute', left: Math.max(-8, layout.seats[0][0] * size.width - 74), top: layout.seats[0][1] * artHeight - areaY - 18 }}>
+            <Image source={require('./assets/ui/trophy_room.png')} style={{ width: 34, height: 34 }} />
+          </Pressable>
         </View>
         {called && <Pressable style={s.button} onPress={() => { const c = called; setCalled(null); take(c.seat).catch(fail); }}><Text style={s.bold}>🎙 {called.from} invited you to mic {called.seat + 1}. Accept</Text></Pressable>}
         {pk && <PkBoard pk={pk} mod={mod} end={() => call('pkend').catch(() => {})} stop={() => call('pkstop').catch(fail)} />}

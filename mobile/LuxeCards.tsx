@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Animated, Easing, Text, View, ViewStyle, StyleProp } from 'react-native';
+import { Animated, Easing, Text, View, ViewStyle, StyleProp, Image } from 'react-native';
 import { Pressable } from './Motion';
 
 function useLoop(ms: number) {
@@ -34,7 +34,7 @@ export function TopCards({ open }: { open: (name: string) => void }) {
     <View style={{ flexDirection: 'row', gap: 8, marginVertical: 6 }}>
       {CARDS.map(([name, icon, colors]) => (
         <Luxe key={name} colors={colors} style={{ flex: 1, height: 100 }} onPress={() => open(name)}>
-          <Crown size={18} /><Text style={{ fontSize: 30 }}>{icon}</Text><Text style={{ color: '#ffe9ad', fontWeight: '800', fontSize: 16 }}>{name}</Text>
+          <Crown size={18} />{name === 'Rank' ? <Image source={require('./assets/ui/trophy_rank.png')} style={{ width: 40, height: 40 }} /> : <Text style={{ fontSize: 30 }}>{icon}</Text>}<Text style={{ color: '#ffe9ad', fontWeight: '800', fontSize: 16 }}>{name}</Text>
         </Luxe>
       ))}
     </View>
