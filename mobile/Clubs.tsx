@@ -42,7 +42,7 @@ function useClubs(request: Props['request']) {
 }
 // A closed country room sends the visitor to one that is open.
 export function enter(club: Club, clubs: Club[], open: Props['open']) {
-  if (club.active) return open(club);
+  if (club.active || read<{ rank?: string }>('me', {}).rank?.startsWith('owner')) return open(club); // the app Owner enters locked rooms too
   const other = clubs.find((c) => c.active && c.id !== '786') || clubs.find((c) => c.active);
   Alert.alert(`${club.country} CS`, 'This country has no CS yet. Go to an active room?', [{ text: 'No' }, { text: 'Yes', onPress: () => other && open(other) }]);
 }

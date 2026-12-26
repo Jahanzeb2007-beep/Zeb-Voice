@@ -284,7 +284,7 @@ export default function App() {
       {(!room || min) && page}
       {room && (
         <View style={min ? { width: 0, height: 0, overflow: 'hidden' } : StyleSheet.absoluteFill}>
-          <RoomScreen key={room.id} update={update} onMin={() => setMin(true)} onGo={(id) => setRoom({ id, name: 'Room', owner: '', count: 0 })} room={room} token={token} owner={room.id === me.uid} onExit={() => setRoom(null)} />
+          <RoomScreen key={room.id} update={update} onMin={() => setMin(true)} onGo={(id) => setRoom({ id, name: 'Room', owner: '', count: 0 })} room={room} token={token} owner={room.id === me.uid || !!me.rank?.startsWith('owner')} onExit={() => setRoom(null)} />
         </View>
       )}
       {room && min && <Pressable style={s.bubble} onPress={() => setMin(false)}><Image style={s.avatar} source={roomPic(room.id)} /></Pressable>}
@@ -375,6 +375,7 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
 
   const call = (t: string, data: object = {}) => new Promise<any>((ok, no) => {
     const l = live.current;
+    if (l.ws?.readyState !== 1) return no(new Error('Room se connection toot gaya hai, dobara jur raha hai. Thori der mein try karein.'));
     const id = ++l.n; l.waiting[id] = [ok, no]; l.ws.send(JSON.stringify({ id, t, ...data }));
   });
   const newPc = () => new RTCPeerConnection({ iceServers: live.current.ice, bundlePolicy: 'max-bundle' }) as any;
@@ -403,17 +404,26 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
     await call('answer', { sdp: pc.localDescription.sdp });
   };
 
+  const [session, setSession] = useState(0);
   useEffect(() => {
     const l = live.current;
+    let again: ReturnType<typeof setTimeout> | undefined;
+    l.known = new Set(); l.heard = new Set(); l.waiting = {}; l.queue = Promise.resolve();
     const ws = new WebSocket(`${URL_.replace('https', 'wss')}/ws?room=${room.id}&token=${token}`);
     l.ws = ws;
     const ping = setInterval(() => ws.readyState === 1 && ws.send('ping'), 30000);
     ws.onopen = async () => {
+      l.down = false;
       try { l.ice = [(await call('ice')).iceServers].flat(); l.inp = newPc(); l.tracks = {};
         l.inp.addEventListener('track', (ev: any) => { l.tracks[ev.track.id] = l.pulling; ev.track._setVolume?.(BOOST); });
         await call('state'); } catch (e) { fail(e); }
     };
-    ws.onclose = () => add('System', null, 'Disconnected. Leave and join again.');
+    ws.onclose = () => {
+      Object.values(l.waiting as Record<string, [unknown, (e: Error) => void]>).forEach(([, no]) => no(new Error('Connection toot gaya, dobara try karein')));
+      l.waiting = {}; stop();
+      if (!l.down) { l.down = true; add('System', null, 'Connection toot gaya. Dobara jur raha hai…'); }
+      again = setTimeout(() => setSession((n) => n + 1), 3000);
+    };
     ws.onmessage = (e) => {
       if (e.data === 'pong') return;
       const m = JSON.parse(e.data as string);
@@ -467,8 +477,8 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
         l.queue = l.queue.then(() => listen(sid)).catch(() => { l.heard.delete(sid); setTimeout(() => ws.readyState === 1 && call('state'), 2000); });
       }
     };
-    return () => { clearInterval(ping); ws.onclose = null; ws.close(); stop(); l.inp?.close(); };
-  }, []);
+    return () => { clearInterval(ping); clearTimeout(again); ws.onclose = null; ws.close(); stop(); l.inp?.close(); l.inp = undefined; };
+  }, [session]);
 
   const take = async (seat: number) => {
     const l = live.current;
@@ -515,24 +525,31 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
   const order = teams && seats.length >= 8 ? [0, 1, 4, 5, 2, 3, 6, 7] : seats.map((_, i) => i);
   const seatView = (i: number, place?: object) => {
     const seat = seats[i];
-    const face = seat?.uid && worn[seat.uid] ? <Avatar source={picture('avatar', seat.uid)} size={30} frame={worn[seat.uid]} />
+    const face = seat?.uid && worn[seat.uid] ? <Avatar source={picture('avatar', seat.uid)} size={32} frame={worn[seat.uid]} />
       : <View style={[s.circle, !seat && { borderWidth: 0, backgroundColor: 'transparent' }]}>{seat?.uid ? <Image style={s.avatar} source={picture('avatar', seat.uid)} /> : <Text style={s.heart}>{seat ? '🎙' : locks.includes(i) ? '🔒' : ''}</Text>}</View>;
     return (
       <Pressable key={i} style={[s.seat, teams && { borderRadius: 14, backgroundColor: i < 4 ? 'rgba(229,57,80,0.45)' : 'rgba(30,136,229,0.45)' }, place]} onPress={() => live.current.seat === i && myUid ? openPop(myUid) : seat?.uid ? openPop(seat.uid) : setPick(i)}>
-        <View ref={(v) => { seatRefs.current[i] = v; }} collapsable={false} style={{ transform: [{ scale: 0.62 }], marginVertical: -9 }}>{!seat ? face : <FireSeat talking={!!seat.sid && talking.split(',').includes(seat.sid)}>{face}</FireSeat>}</View>
+        <View ref={(v) => { seatRefs.current[i] = v; }} collapsable={false} style={{ transform: [{ scale: 0.7 }], marginVertical: -7 }}>{!seat ? face : <FireSeat talking={!!seat.sid && talking.split(',').includes(seat.sid)}>{face}</FireSeat>}</View>
         <Name rank={seat?.rank} style={s.seatName} lines={1}>{seat?.name || `No. ${i + 1}`}</Name>
         {score && seat?.uid && <ScoreBox points={score.points[seat.uid] || 0} />}
       </Pressable>
     );
   };
-  const openEdit = () => { setMenu(''); setEdit({ ...info }); };
+  const boss = !!read<Profile>('me', {}).rank?.startsWith('owner');
+  const openEdit = () => { setMenu(''); if (info.id.length === 3) return Alert.alert('Room settings', 'Ready-made room ka naam, picture aur background fixed hain.'); setEdit({ ...info }); };
+  const csLock = () => {
+    if (!boss || info.id.length !== 3 || info.id === '786') return later();
+    setMenu('');
+    const set = (on: boolean) => api('/api/club/open', token, 'POST', { id: info.id, on }).then(() => Alert.alert('CS room', on ? 'Room sab ke liye khul gaya ✅' : 'Room lock ho gaya 🔒')).catch(fail);
+    Alert.alert('CS room', 'Is room ko sab ke liye kholna hai ya lock karna hai?', [{ text: 'Cancel' }, { text: 'Lock', onPress: () => set(false) }, { text: 'Open', onPress: () => set(true) }]);
+  };
   const later = () => { setMenu(''); Alert.alert('Coming soon', 'This feature is coming in the next update.'); };
   const own = (fn: () => void) => () => (owner ? fn() : Alert.alert('Room settings', 'Only the room owner can change this.'));
   const [BLUE, PINK, ORANGE, GREEN] = ['#4a62ea', '#b354b8', '#e2700f', '#139457'];
   const tiles: [string, string, string, () => void][] = [
     ['👥', 'Members', BLUE, () => setMenu('members')], ['🚫', 'Kick', BLUE, later], ['⭐', 'Admins', BLUE, later], ['🛋️', 'Seat settings', BLUE, own(openEdit)],
     ['🔊', 'Mute room', PINK, later], ['🪄', 'Voice FX', PINK, later], ['🆚', 'Room PK', PINK, () => setMenu('pk')], ['✏️', 'Edit room', ORANGE, own(openEdit)],
-    ['🔓', 'Room lock', ORANGE, later], ['⏱️', 'Timer', ORANGE, () => (mod ? setMenu('timer') : Alert.alert('Timer', 'Only the room Owner, Deputy Owner or an admin can use the timer.'))], ['🎨', 'Background', ORANGE, own(openEdit)], ['🧮', 'Calculator', ORANGE, later],
+    ['🔓', 'Room lock', ORANGE, csLock], ['⏱️', 'Timer', ORANGE, () => (mod ? setMenu('timer') : Alert.alert('Timer', 'Only the room Owner, Deputy Owner or an admin can use the timer.'))], ['🎨', 'Background', ORANGE, own(openEdit)], ['🧮', 'Calculator', ORANGE, later],
     ['🎁', 'Lucky packet', GREEN, () => setMenu('bag')], ['📣', 'Gather members', GREEN, later], ['🪑', 'Free seat', GREEN, later],
   ];
   return (
@@ -554,7 +571,7 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
         <View onLayout={(e) => setAreaY(e.nativeEvent.layout.y)} style={{ height: Math.max(0, Math.max(...order.map((_, pos) => layout.seats[pos]?.[1] ?? 0)) * artHeight - areaY + 48) }}>
           {order.slice(0, layout.seats.length).map((i, pos) => seatView(i, { position: 'absolute', width: 72, marginBottom: 0, left: seatX(layout.seats[pos][0]) - 46, top: layout.seats[pos][1] * artHeight - areaY - 28 }))}
           {/* Room gifting trophy, in its own place left of the first mic */}
-          <Trophy total={trophy} top={layout.seats[0][1] * artHeight - areaY - trophySize / 2} size={trophySize} load={() => call('board')} photo={(uid) => picture('avatar', uid)} />
+          <Trophy total={trophy} top={Math.max(-8, layout.seats[0][1] * artHeight - areaY - trophySize / 2 - 38)} size={trophySize} load={() => call('board')} photo={(uid) => picture('avatar', uid)} />
         </View>
         {called && <Pressable style={s.button} onPress={() => { const c = called; setCalled(null); take(c.seat).catch(fail); }}><Text style={s.bold}>🎙 {called.from} invited you to mic {called.seat + 1}. Accept</Text></Pressable>}
         {pk && <PkBoard pk={pk} mod={mod} end={() => call('pkend').catch(() => {})} stop={() => call('pkstop').catch(fail)} />}
@@ -588,13 +605,13 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
         )}
         {who !== '' && <ProfileCard key={who} uid={who} photo={picture('avatar', who)} frame={worn[who]} self={who === myUid} leave={onExit} report={(reason) => api('/api/report', token, 'POST', { uid: who, reason })} mention={(name) => { setAtUser({ uid: who, name }); setText(`@${name} `); setWho(''); setTyping(true); }} load={() => api(`/api/profile/${who}?room=${room.id}`, token)} close={() => setWho('')} follow={() => api('/api/follow', token, 'POST', { uid: who })}
           gift={who !== myUid && people.some((p) => p.uid === who) ? () => { setGiftTo(who); setGiftOnly(true); setGifts(true); setWho(''); } : undefined}
-          drop={seats.some((x) => x?.uid === who) && (POWER[myRole] || 0) > (POWER[people.find((p) => p.uid === who)?.crole || ''] || 0) ? () => { call('drop', { uid: who }).catch(fail); setWho(''); } : undefined}
+          drop={seats.some((x) => x?.uid === who) && (boss || ((POWER[myRole] || 0) > (POWER[people.find((p) => p.uid === who)?.crole || ''] || 0) && !people.find((p) => p.uid === who)?.rank?.startsWith('owner'))) ? () => { call('drop', { uid: who }).catch(fail); setWho(''); } : undefined}
           deputy={!owner} setRole={(owner || myRole === 'deputy') && who !== room.id && who !== myUid ? (role) => api('/api/club/role', token, 'POST', { uid: who, role, room: room.id }).then(() => call('roles')) : undefined} makeOfficial={(remove) => api('/api/official', token, 'POST', { uid: who, remove })} />}
         {gifts && <Pressable style={[StyleSheet.absoluteFill, { zIndex: 20, elevation: 20 }]} onPress={() => { setGifts(false); setGiftOnly(false); setGiftTo(''); }} />}
         {gifts && <View style={{ position: 'absolute', left: 0, right: 0, bottom: 0, zIndex: 21, elevation: 21 }}><GiftPanel balance={balance} key={giftTo} first={giftTo} people={people.filter((p) => p.uid !== myUid && (!giftOnly || p.uid === giftTo))} photo={(uid) => picture('avatar', uid)} close={() => { setGifts(false); setGiftOnly(false); setGiftTo(''); }} send={(gift, to) => { setGifts(false); setGiftOnly(false); setGiftTo(''); (async () => { for (const uid of to) await call('gift', { gift, to: uid, n: 1 }); })().then(loadBalance).catch(fail); }} /></View>}
         {typing && <MsgBox text={text} setText={setText} send={() => { say(); setTyping(false); }} close={() => setTyping(false)} />}
         <View style={s.bar}>
-          <Pressable style={{ flex: 1, height: 32 }} onPress={() => setTyping(true)}><Image source={require('./assets/ui/send_msg.png')} style={{ width: '100%', height: '100%' }} resizeMode="contain" /></Pressable>
+          <Pressable style={{ flex: 1, height: 42 }} onPress={() => setTyping(true)}><Image source={require('./assets/ui/send_msg.png')} style={{ width: '100%', height: '100%' }} resizeMode="contain" /></Pressable>
           {([['emoji', () => setEmoji(!emoji)], ['mic', mute], ['game', () => setPlaying(true)], ['gift', () => { setGiftOnly(false); setGiftTo(''); setGifts(!gifts); }]] as const).map(([name, press]) => (
             <Pressable key={name} style={({ pressed }) => [s.pic, pressed && { transform: [{ scale: 0.88 }] }]} onPress={press}>
               <Image style={s.pic} source={ICONS[name]} />
@@ -656,7 +673,7 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
               <Text style={s.heading}>{info.name}</Text>
               <Text style={s.text}>Room ID {info.no || info.id.slice(0, 6)} · {info.country || '🌍'} · Level {club?.level || 1}</Text>
               <Button title="👑 Owner profile" onPress={() => { setAbout(false); setWho(info.id); }} />
-              {owner && <Button title="✏️ Edit room" onPress={() => { setAbout(false); setEdit({ ...info }); }} />}
+              {owner && <Button title="✏️ Edit room" onPress={() => { setAbout(false); openEdit(); }} />}
             </View>
           </Modal>
         )}
@@ -684,8 +701,8 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
 const ICONS = { emoji: require('./assets/ui/emoji.png'), mic: require('./assets/ui/mic.png'), game: require('./assets/ui/game.png'), gift: require('./assets/ui/gift.png') };
 
 const s = StyleSheet.create({
-  tool: { width: 32, height: 32 },
-  pic: { width: 36, height: 36, marginLeft: 4 },
+  tool: { width: 38, height: 38 },
+  pic: { width: 44, height: 44, marginLeft: 4 },
   off: { position: 'absolute', right: -2, bottom: -2, fontSize: 18 },
   tile: { width: 58, height: 58, borderRadius: 18, backgroundColor: '#4a5ae8', alignItems: 'center', justifyContent: 'center', marginBottom: 4 },
   veil: { flex: 1, backgroundColor: 'rgba(0,0,0,0.65)', justifyContent: 'center', padding: 18 },
@@ -700,7 +717,7 @@ const s = StyleSheet.create({
   shade: { flex: 1, backgroundColor: 'rgba(18,6,34,0.3)', paddingTop: 44, paddingHorizontal: 10, paddingBottom: 28 },
   fill: { flex: 1, justifyContent: 'space-between' },
   heading: { color: '#ffd36b', fontSize: 22, fontWeight: '700', marginBottom: 8 },
-  seatName: { color: '#fff', fontSize: 10 },
+  seatName: { color: '#fff', fontSize: 11 },
   chatText: { color: '#fff', fontSize: 12 },
   text: { color: '#fff' }, bold: { color: '#fff', fontWeight: '700' }, dim: { color: '#c3b3dc' }, name: { color: '#ffd36b', fontWeight: '700' },
   input: { borderWidth: 1, borderColor: 'rgba(255,211,107,0.5)', backgroundColor: 'rgba(48,26,78,0.88)', color: '#fff', borderRadius: 22, paddingHorizontal: 16, paddingVertical: 10, marginVertical: 4 },

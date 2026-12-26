@@ -338,12 +338,12 @@ impl Room {
             .collect()
     }
 
-    // In a user's own room, others may take a mic or write only while the Owner, Deputy or an admin is on a mic.
+    // In a user's own room, others may take a mic or write only while its Owner, Deputy, an admin
+    // or the app Owner is inside the room (on a mic or not).
     fn open_for(&self, me: &Person) -> bool {
         me.room.len() != 24 // ready-made and unlisted rooms have no personal owner
             || !me.crole.is_empty()
-            || matches!(me.rank.split(':').next(), Some("owner" | "official" | "cs"))
-            || self.people(Some(&me.id)).iter().any(|(_, p)| p.seat.is_some() && !p.crole.is_empty())
+            || self.people(Some(&me.id)).iter().any(|(_, p)| !p.crole.is_empty())
     }
 
     fn send(&self, message: Value, skip: Option<&str>) {
@@ -435,7 +435,7 @@ impl Room {
                 return self.cloudflare(url, "TURN_KEY_API_TOKEN", Method::Post, Some(json!({ "ttl": 86400 }))).await;
             }
             "chat" => {
-                if !self.open_for(&me) { return Err(Error::RustError("Room Owner, Deputy ya Admin mic par nahi hain, is liye message nahi ja sakta".into())) }
+                if !self.open_for(&me) { return Err(Error::RustError("Room Owner, Deputy ya Admin room mein nahi hain, is liye message nahi ja sakta".into())) }
                 let text = cut(m["text"].as_str().unwrap_or(""), 200);
                 self.send(json!({ "t": "chat", "rank": me.rank, "name": me.name, "text": text, "uid": me.uid, "at": cut(m["at"].as_str().unwrap_or(""), 24) }), None);
             }
@@ -450,7 +450,7 @@ impl Room {
                 let locks: Vec<usize> = self.state.storage().get("locks").await?.unwrap_or_default();
                 if me.crole.is_empty() && locks.contains(&seat) { return Err(Error::RustError("This mic is locked".into())) }
                 me = person(ws);
-                if !self.open_for(&me) { return Err(Error::RustError("Room Owner, Deputy ya Admin mic par nahi hain, is liye mic nahi le sakte".into())) }
+                if !self.open_for(&me) { return Err(Error::RustError("Room Owner, Deputy ya Admin room mein nahi hain, is liye mic nahi le sakte".into())) }
                 me.seat = Some(seat);
                 me.live = false;
                 ws.serialize_attachment(&me)?;
@@ -619,7 +619,8 @@ impl Room {
                 let uid = m["uid"].as_str().unwrap_or("");
                 for (other, p) in self.people(None) {
                     if p.uid.as_deref() != Some(uid) || p.seat.is_none() { continue; }
-                    if clubs::power(&me.crole) <= clubs::power(&p.crole) { return Err(Error::RustError("You cannot remove this person".into())) }
+                    let boss = |rank: &str| rank.starts_with("owner"); // the app Owner is above every rule
+                    if !boss(&me.rank) && (boss(&p.rank) || clubs::power(&me.crole) <= clubs::power(&p.crole)) { return Err(Error::RustError("You cannot remove this person".into())) }
                     self.mic_done(&p).await;
                     let mut gone = person(&other);
                     (gone.seat, gone.sid, gone.live, gone.since) = (None, None, false, 0);
@@ -899,7 +900,7 @@ impl Directory {
     }
 
     async fn crole(&self, room: &str, uid: &str) -> String {
-        if uid == room { return "owner".into(); }
+        if uid == room || self.owner(uid).await { return "owner".into(); } // the app Owner owns every room
         let roles_: std::collections::BTreeMap<String, String> = self.load(format!("clubroles:{room}")).await.unwrap_or_default();
         roles_.get(uid).cloned().unwrap_or_default()
     }
@@ -1212,6 +1213,9 @@ impl DurableObject for Directory {
                     if let Some(p) = self.load::<Profile>(format!("user:{id}")).await { open.push(p.country); }
                 }
             }
+            for (_, country) in CLUBS {
+                if self.load::<bool>(format!("clubopen:{country}")).await == Some(true) { open.push(country.into()); }
+            }
             let mut clubs = Vec::new();
             for (id, country) in CLUBS {
                 let count = self.load::<RoomInfo>(format!("room:{id}")).await.map_or(0.0, |r| r.count);
@@ -1397,6 +1401,15 @@ impl DurableObject for Directory {
             self.write(format!("follows:{uid}"), &if was { mine.saturating_sub(1) } else { mine + 1 }).await?;
             return Response::from_json(&json!({ "following": !was, "followers": count }));
         }
+        // The app Owner can open or close any country's CS room.
+        if path == "/api/club/open" && method == Method::Post {
+            if !self.owner(&uid).await { return fail("Only the owner can do this", 403); }
+            let id = field("id", 3);
+            let Some(&(_, country)) = CLUBS.iter().find(|c| c.0 == id) else { return fail("Unknown room", 400) };
+            let on = body["on"].as_bool() == Some(true);
+            self.write(format!("clubopen:{country}"), &on).await?;
+            return Response::from_json(&json!({ "on": on }));
+        }
         if path == "/api/club/role" && method == Method::Post {
             let (who, role) = (field("uid", 24), field("role", 8));
             // The room Owner works on his own room. A Deputy Owner may only add or remove admins.
@@ -1404,7 +1417,7 @@ impl DurableObject for Directory {
             if room.is_empty() { room = uid.clone(); }
             let key = format!("clubroles:{room}");
             let mut roles_: std::collections::BTreeMap<String, String> = self.load(key.clone()).await.unwrap_or_default();
-            if room != uid {
+            if room != uid && !self.owner(&uid).await {
                 let theirs = self.crole(&room, &who).await;
                 if self.crole(&room, &uid).await != "deputy" || !(role == "admin" || role == "none") || theirs == "owner" || theirs == "deputy" {
                     return fail("You cannot change this role", 403);
@@ -1549,7 +1562,14 @@ impl DurableObject for Directory {
         }
         if path == "/api/rooms" && method == Method::Post {
             let Some(user) = old else { return fail("Save your profile first", 400) };
-            let prev = self.load::<RoomInfo>(format!("room:{uid}")).await.unwrap_or_default();
+            let wanted = field("id", 24);
+            if CLUBS.iter().any(|c| c.0 == wanted) { return fail("Ready-made room ka naam aur picture fixed hain", 400); }
+            // The app Owner may edit another user's room.
+            let (mut target, mut user) = (uid.clone(), user);
+            if wanted.len() == 24 && wanted != uid && self.owner(&uid).await {
+                if let Some(other) = self.load::<Profile>(format!("user:{wanted}")).await { (target, user) = (wanted, other); }
+            }
+            let prev = self.load::<RoomInfo>(format!("room:{target}")).await.unwrap_or_default();
             let mut name = field("name", 24);
             if name.is_empty() {
                 name = if prev.name.is_empty() { cut(&format!("{}'s room", user.username), 24) } else { prev.name };
@@ -1566,13 +1586,13 @@ impl DurableObject for Directory {
                     (background, bg_until) = (n as u8, inv.owned.get(&id).copied().unwrap_or(0));
                 }
             }
-            if body["image"].is_string() {
+            if body["image"].is_string() && target == uid {
                 if let Some(wait) = self.upload_wait(&uid, "cover").await { return fail(&wait, 429); }
             }
             let room = RoomInfo {
-                pk_until: self.load::<RoomInfo>(format!("room:{uid}")).await.map(|r| r.pk_until).unwrap_or(0),
-                no: self.room_no(&uid).await,
-                id: uid.clone(),
+                pk_until: self.load::<RoomInfo>(format!("room:{target}")).await.map(|r| r.pk_until).unwrap_or(0),
+                no: self.room_no(&target).await,
+                id: target.clone(),
                 name,
                 owner: user.username,
                 country: user.country,
@@ -1582,11 +1602,11 @@ impl DurableObject for Directory {
                 bg_until,
             };
             if let Some(image) = body["image"].as_str().filter(|i| i.len() <= 90_000) {
-                self.write(format!("cover:{uid}"), &image).await?;
-                self.write(format!("upat:cover:{uid}"), &Date::now().as_millis()).await?;
-                self.image_changed(&uid).await?;
+                self.write(format!("cover:{target}"), &image).await?;
+                self.write(format!("upat:cover:{target}"), &Date::now().as_millis()).await?;
+                self.image_changed(&target).await?;
             }
-            self.write(format!("room:{uid}"), &room).await?;
+            self.write(format!("room:{target}"), &room).await?;
             return Response::from_json(&room);
         }
         Response::error("Not found", 404)
