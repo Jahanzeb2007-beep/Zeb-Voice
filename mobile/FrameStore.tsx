@@ -18,6 +18,7 @@ const COLORS: Record<string, string> = {
 /** A DP with its animated frame. The photo is drawn ON TOP, inside the ring, so art never covers the face. */
 export function Avatar({ source, size, frame }: { source: ImageSourcePropType; size: number; frame?: string }) {
   const item = FRAMES.find((f) => f.id === frame);
+  if (item && size < 90) size = Math.round(size * 1.3); // worn frames show bigger, so the animation is clear
   const box = item ? size / (item.hole * 2) : size;
   const left = item ? box * item.cx - size / 2 : 0;
   const top = item ? box * item.cy - size / 2 : 0;
