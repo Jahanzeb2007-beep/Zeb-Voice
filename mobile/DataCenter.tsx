@@ -35,6 +35,8 @@ function Reports({ request }: { request: (path: string, method?: string, body?: 
   );
 }
 
+import { Reviews } from './Verify';
+
 export function DataCenter({ request }: { request: (path: string, method?: string, body?: object) => Promise<any> }) {
   const [who, setWho] = useState('');
   const [badge, setBadge] = useState('vip1');
@@ -56,6 +58,7 @@ export function DataCenter({ request }: { request: (path: string, method?: strin
   const official = data.role === 'official';
   return (
     <ScrollView keyboardShouldPersistTaps="handled">
+      {(data.owner || data.role === 'official') && <Reviews request={request} />}
       <View style={s.card}>
         <Text style={[s.gold, { fontSize: 20 }]}>{data.owner ? '🦅 Owner' : TITLES[data.role]}</Text>
         <Text style={s.big}>💼 Sale stock: {data.role === 'seller' ? num(data.coins) : 'Unlimited'}</Text>
