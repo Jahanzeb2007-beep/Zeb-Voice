@@ -27,6 +27,7 @@ import { C } from './theme';
 import { Club, Clubs, CLUB_PIC, clubName, enter, RoomNumber, RoomSearch, RANK } from './Clubs';
 import { FireSeat } from './LuxeFx';
 import { Luxe, TopCards } from './LuxeCards';
+import { ProfilePanels } from './ProfilePanels';
 import { BOOST, levels, lowData, MIC } from './voice';
 import { FamilyScreen } from './family';
 import { Tasks } from './familyhome';
@@ -95,6 +96,8 @@ export default function App() {
   const [worn, setWorn] = useState('');
   useEffect(() => { if (token && me.uid && tab === 'Profile') api(`/api/worn?u=${me.uid}`, token).then((w: Worn) => { keepFrames([me.uid!], w); setWorn(w[me.uid!] || ''); }).catch(() => {}); }, [token, me.uid, tab === 'Profile']);
 
+  const [wallet, setWallet] = useState<number>();
+  useEffect(() => { if (token && tab === 'Profile') api('/api/store', token).then((r: { coins: number }) => setWallet(r.coins)).catch(() => {}); }, [token, tab === 'Profile']);
   const loaded = useRef(Date.now());
   const meAt = useRef(Date.now());
   const load = (force = false) => {
@@ -219,20 +222,7 @@ export default function App() {
               <Pressable key={n} style={s.center} onPress={soon}><Text style={s.bold}>0</Text><Text style={s.dim}>{n}</Text></Pressable>
             ))}
           </View>
-          <View style={s.header}>
-            {['Coins', 'VIP/SVIP'].map((n) => <Pressable key={n} style={s.top} onPress={() => setTab(n)}><Text style={s.active}>{n === 'Coins' ? '🪙 ' : '👑 '}{n}</Text></Pressable>)}
-          </View>
-          {[['My Center', '👨‍👩‍👧 Family,🏆 Rank,🏪 Store,🎒 Backpack,🚀 Level,🎖️ Medal Wall,🎁 Reward,❤️ Couple'], ['More', '⚙️ Settings,💌 Invite,📈 Live data,📊 Data Center']].map(([title, items]) => (
-            <View key={title} style={s.panel}>
-              <Text style={s.active}>{title}</Text>
-              <View style={s.grid}>
-                {items.split(',').map((item) => {
-                  const cut = item.indexOf(' '), name = item.slice(cut + 1);
-                  return <Pressable key={name} style={s.cell} onPress={() => setTab(name)}><Text style={s.icon}>{item.slice(0, cut)}</Text><Text style={s.text}>{name}</Text></Pressable>;
-                })}
-              </View>
-            </View>
-          ))}
+          <ProfilePanels open={setTab} coins={wallet} />
         </ScrollView>
       ) : tab === 'Edit' ? (
         <ScrollView keyboardShouldPersistTaps="handled">
