@@ -96,8 +96,8 @@ export function FamilyScreen({ uid, request, cover, pick, onBack, needProfile, o
     setCreating(true);
   };
   const create = async () => {
-    if (!name.trim()) return Alert.alert('Family name', 'Family ka naam likhein.');
-    if ((data?.coins ?? 0) < cost) return Alert.alert('Coins kam hain', `${cost} coins chahiye. Aap ke paas ${data?.coins ?? 0} hain.`);
+    if (!name.trim()) return Alert.alert('Family name', 'Enter a family name.');
+    if ((data?.coins ?? 0) < cost) return Alert.alert('Not enough coins', `You need ${cost} coins. You have ${data?.coins ?? 0}.`);
     setBusy(true);
     try {
       await request('/api/families', 'POST', { name, notice, image, tag });
@@ -166,7 +166,7 @@ export function FamilyScreen({ uid, request, cover, pick, onBack, needProfile, o
             <View style={s.points}><Text style={s.pointsText}>{score(f[period])}</Text></View>
           </Pressable>
         ))}
-        {data && !data.list.length && <Text style={s.hint}>Abhi koi family nahi bani. Pehli family aap banayein.</Text>}
+        {data && !data.list.length && <Text style={s.hint}>No families yet. Create the first one.</Text>}
       </ScrollView>
       <Pressable style={s.action} onPress={open}><Text style={s.actionText}>{mine ? `My family: ${mine.name}` : 'Create family'}</Text></Pressable>
     </View>

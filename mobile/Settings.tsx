@@ -20,7 +20,7 @@ export default function Settings({ logout, setPassword, request }: { request: Re
   const [a, setA] = useState('');
   const [b, setB] = useState('');
   const savePass = async () => {
-    if (a.length < 8 || a !== b) throw new Error('Password 8+ characters ka ho aur dono same hon.');
+    if (a.length < 8 || a !== b) throw new Error('The password needs 8+ characters and both entries must match.');
     await setPassword(a);
     setAuth(false); setA(''); setB('');
     Alert.alert('Zeb Voice', 'Password saved ✅');

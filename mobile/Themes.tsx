@@ -54,7 +54,7 @@ export function ThemeStore({ request }: { request: (path: string, method?: strin
   const [busy, setBusy] = useState(false);
   const run = (job: Promise<any>, done: (r: any) => void) => { setBusy(true); job.then(done).catch((e) => Alert.alert('Problem', e.message)).finally(() => setBusy(false)); };
   useEffect(() => { run(request('/api/store'), setStore); }, []);
-  const buy = (plan: string, price: number) => Alert.alert(pick!.name, `${price.toLocaleString()} coins mein khareedein?`, [{ text: 'Nahi' }, { text: 'Haan', onPress: () => run(request('/api/store/buy', 'POST', { id: pick!.id, plan }), setStore) }]);
+  const buy = (plan: string, price: number) => Alert.alert(pick!.name, `${price.toLocaleString()} coins. Buy it?`, [{ text: 'No' }, { text: 'Yes', onPress: () => run(request('/api/store/buy', 'POST', { id: pick!.id, plan }), setStore) }]);
   const until = pick ? store.owned[pick.id] : undefined;
   const Btn = ({ label, onPress }: { label: string; onPress: () => void }) => <Pressable disabled={busy} style={s.button} onPress={onPress}><Text style={s.text}>{label}</Text></Pressable>;
   return (
@@ -64,7 +64,7 @@ export function ThemeStore({ request }: { request: (path: string, method?: strin
         <Pressable style={s.tile} onPress={() => setPick(item)}>
           <Image source={item.image} style={s.art} />
           <Text style={s.text}>{item.name}</Text>
-          <Text style={s.gold}>{item.id in store.owned ? '✓ Aapka' : `🪙 ${item.week.toLocaleString()} / 7 din`}</Text>
+          <Text style={s.gold}>{item.id in store.owned ? '✓ Owned' : `🪙 ${item.week.toLocaleString()} / 7 days`}</Text>
         </Pressable>
       )} />
       <Modal visible={!!pick} animationType="fade" onRequestClose={() => setPick(undefined)}>
@@ -72,8 +72,8 @@ export function ThemeStore({ request }: { request: (path: string, method?: strin
           <ThemeBg bg={pick.bg}>
             <View style={s.sheet}>
               <Text style={s.gold}>{pick.name}  •  🪙 {store.coins.toLocaleString()}</Text>
-              {until !== undefined && <Btn label="Room mein lagayein" onPress={() => run(request('/api/rooms', 'POST', { background: pick.bg }), () => Alert.alert('Lag gaya', 'Apna room khol kar dekhein.'))} />}
-              {until !== 0 && <Btn label={`7 din: ${pick.week.toLocaleString()}`} onPress={() => buy('7', pick.week)} />}
+              {until !== undefined && <Btn label="Use in my room" onPress={() => run(request('/api/rooms', 'POST', { background: pick.bg }), () => Alert.alert('Applied', 'Open your room to see it.'))} />}
+              {until !== 0 && <Btn label={`7 days: ${pick.week.toLocaleString()}`} onPress={() => buy('7', pick.week)} />}
               {until !== 0 && <Btn label={`Lifetime: ${pick.life.toLocaleString()}`} onPress={() => buy('life', pick.life)} />}
               <Btn label="Wapas" onPress={() => setPick(undefined)} />
             </View>

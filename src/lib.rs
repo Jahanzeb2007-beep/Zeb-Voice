@@ -765,7 +765,7 @@ impl Directory {
         let staff = !self.role(uid).await.is_empty() || !self.base_rank(uid).await.is_empty();
         let next = last + if staff { 86_400_000 } else { 172_800_000 };
         let now = Date::now().as_millis();
-        (now < next).then(|| format!("Nayi image {} ghante baad upload kar sakte hain", (next - now + 3_599_999) / 3_600_000))
+        (now < next).then(|| format!("You can upload a new image in {} hours", (next - now + 3_599_999) / 3_600_000))
     }
 
     // Phones ask for an image again only when its number here changes.
@@ -1427,7 +1427,7 @@ impl DurableObject for Directory {
             if let Some(n) = body["background"].as_u64() {
                 let inv = self.inventory(&uid).await;
                 let id = format!("t{}", n.saturating_sub(3));
-                if n <= 3 {
+                if n <= 3 || (100..=108).contains(&n) {
                     (background, bg_until) = (n as u8, 0);
                 } else if self.has_frame(&uid, &inv, &id).await {
                     (background, bg_until) = (n as u8, inv.owned.get(&id).copied().unwrap_or(0));
@@ -1444,7 +1444,7 @@ impl DurableObject for Directory {
                 owner: user.username,
                 country: user.country,
                 count: prev.count,
-                seats: seats.unwrap_or(if prev.seats == 0 { 8 } else { prev.seats }),
+                seats: if background >= 100 { 8 } else { seats.unwrap_or(if prev.seats == 0 { 8 } else { prev.seats }) },
                 background,
                 bg_until,
             };

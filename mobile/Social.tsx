@@ -35,7 +35,7 @@ export function ProfileCard({ uid, photo, load, close, follow, gift, drop, setRo
     <Modal transparent animationType="fade" onRequestClose={close}>
       <Pressable style={s.back} onPress={close}>
         <Animated.View onStartShouldSetResponder={() => true} style={[s.card, { transform: [{ perspective: 900 }, { rotateX: rise.interpolate({ inputRange: [0, 1], outputRange: ['35deg', '0deg'] }) }] }]}>
-          {setRole && <Pressable style={s.gear} onPress={() => setGear(!gear)}><Text style={{ color: '#fff', fontSize: 26 }}>⚙︎</Text></Pressable>}
+          {setRole && <Pressable style={s.gear} onPress={() => setGear(!gear)}><Image style={{ width: 36, height: 36 }} source={require('./assets/ui/gear.png')} /></Pressable>}
           <View style={s.ring}><Image source={photo} style={s.photo} /></View>
           {!p ? <Text style={s.dim}>Loading…</Text> : <>
             <Name rank={p.rank} style={s.name}>{p.username || 'Guest'}</Name>

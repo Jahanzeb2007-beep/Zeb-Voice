@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, AppState, BackHandler, FlatList, Image, ImageBackground, Modal, PermissionsAndroid, ScrollView, StatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, AppState, BackHandler, Dimensions, FlatList, Image, ImageBackground, Modal, PermissionsAndroid, ScrollView, StatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Nav, Pressable, Reveal, Sparkles } from './Motion';
 import * as SecureStore from 'expo-secure-store';
 import { framesFor, imageChanged, imageNo, keepFrames, read, setImages, refreshImages, save as keep } from './cache';
@@ -20,6 +20,7 @@ import * as Application from 'expo-application';
 import * as ImagePicker from 'expo-image-picker';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { mediaDevices, MediaStream, RTCPeerConnection } from 'react-native-webrtc';
+import { LAYOUTS, LAYOUT_BASE } from './layouts';
 import InCallManager from 'react-native-incall-manager';
 import { Page, soon } from './screens';
 import { C } from './theme';
@@ -129,7 +130,7 @@ export default function App() {
   };
   const login = async (body: object) => {
     const profile = await session((await api('/api/login', '', 'POST', { ...body, guest: token })).token);
-    if (!profile.account) throw new Error('Server ne login save nahi kiya. Deploy check karein.');
+    if (!profile.account) throw new Error('The server did not save the login. Check the deployment.');
   };
   const logout = async () => { await session((await api('/api/register', '', 'POST')).token); };
   useEffect(() => { if (token && !room && tab === 'Home') load(); }, [token, room, tab]);
@@ -188,7 +189,7 @@ export default function App() {
             data={(sub === 'Popular' ? [...rooms].sort((x, y) => y.count - x.count) : rooms).filter((r) => r.id.length > 3)} numColumns={3} keyExtractor={(r) => r.id} refreshing={false} onRefresh={() => { newImages(true); load(true); }}
             ListEmptyComponent={<Text style={s.dim}>No rooms yet. Pull down to refresh.</Text>}
             renderItem={({ item }) => (
-              <Luxe colors={['#4a1d63', '#2a1745', '#140b26']} style={s.tile} onPress={() => (me.username ? setRoom(item) : setTab('Edit'))}>
+              <Luxe colors={['#4a1d63', '#2a1745', '#140b26']} style={s.roomTile} onPress={() => (me.username ? setRoom(item) : setTab('Edit'))}>
                 <ImageBackground style={[s.fill, { alignSelf: 'stretch' }]} source={picture('cover', item.id)}>
                   <Text style={s.tag}>🎙 {item.count}</Text>
                   <Text style={s.tag} numberOfLines={1}>{FLAGS[item.country || ''] || '🌍'} {item.name}</Text>
@@ -304,6 +305,9 @@ function RoomFrame({ image, theme, children }: { image: number | null; theme: nu
 
 function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin: () => void; update: ReturnType<typeof useAutoUpdate>; onGo: (id: string) => void; room: Room; token: string; owner: boolean; onExit: () => void }) {
   const [playing, setPlaying] = useState(false);
+  const [menu, setMenu] = useState<'' | 'main' | 'members' | 'pk' | 'bag'>('');
+  const [areaY, setAreaY] = useState(130);
+  const [size, setSize] = useState<{ width: number; height: number }>(Dimensions.get('window'));
   const [info, setInfo] = useState<Room>(room);
   const [seats, setSeats] = useState<Seat[]>([]);
   const [people, setPeople] = useState<Member[]>([]);
@@ -457,19 +461,45 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
   const loadBalance = () => call('balance').then((r) => setBalance(r.coins)).catch(() => {});
   useEffect(() => { if (gifts) loadBalance(); }, [gifts]);
   const teams = !!pk?.team && pk.until > Date.now();
+  const chosen = info.background || 0;
+  const layout = LAYOUTS[chosen - LAYOUT_BASE] ?? (chosen <= 3 && seats.length === 8 ? LAYOUTS[0] : undefined);
+  const order = teams && seats.length >= 8 ? [0, 1, 4, 5, 2, 3, 6, 7] : seats.map((_, i) => i);
+  const seatView = (i: number, place?: object) => {
+    const seat = seats[i];
+    const face = seat?.uid && worn[seat.uid] ? <Avatar source={picture('avatar', seat.uid)} size={32} frame={worn[seat.uid]} />
+      : <View style={[s.circle, !!layout && !seat && { borderWidth: 0, backgroundColor: 'transparent' }]}>{seat?.uid ? <Image style={s.avatar} source={picture('avatar', seat.uid)} /> : <Text style={s.heart}>{seat ? '🎙' : locks.includes(i) ? '🔒' : layout ? '' : '♡'}</Text>}</View>;
+    return (
+      <Pressable key={i} style={[s.seat, teams && { borderRadius: 14, backgroundColor: i < 4 ? 'rgba(229,57,80,0.45)' : 'rgba(30,136,229,0.45)' }, place]} onPress={() => live.current.seat === i ? take(i).catch(fail) : seat?.uid ? setWho(seat.uid) : setPick(i)}>
+        {layout && !seat ? face : <FireSeat talking={!!seat?.sid && talking.split(',').includes(seat.sid)}>{face}</FireSeat>}
+        <Name rank={seat?.rank} style={s.text} lines={1}>{seat?.name || `No. ${i + 1}`}</Name>
+        {!!seat?.crole && <Text style={s.role}>{ROOM_ROLES[seat.crole]}</Text>}
+      </Pressable>
+    );
+  };
+  const openEdit = () => { setMenu(''); setEdit({ ...info }); };
+  const later = () => { setMenu(''); Alert.alert('Coming soon', 'This feature is coming in the next update.'); };
+  const own = (fn: () => void) => () => (owner ? fn() : Alert.alert('Room settings', 'Only the room owner can change this.'));
+  const [BLUE, PINK, ORANGE, GREEN] = ['#4a62ea', '#b354b8', '#e2700f', '#139457'];
+  const tiles: [string, string, string, () => void][] = [
+    ['👥', 'Members', BLUE, () => setMenu('members')], ['🚫', 'Kick', BLUE, later], ['⭐', 'Admins', BLUE, later], ['🛋️', 'Seat settings', BLUE, own(openEdit)],
+    ['🔊', 'Mute room', PINK, later], ['🪄', 'Voice FX', PINK, later], ['🆚', 'Room PK', PINK, () => setMenu('pk')], ['✏️', 'Edit room', ORANGE, own(openEdit)],
+    ['🔓', 'Room lock', ORANGE, later], ['⏱️', 'Timer', ORANGE, later], ['🎨', 'Background', ORANGE, own(openEdit)], ['🧮', 'Calculator', ORANGE, later],
+    ['🎁', 'Lucky packet', GREEN, () => setMenu('bag')], ['📣', 'Gather members', GREEN, later], ['🪑', 'Free seat', GREEN, later],
+  ];
   return (
-    <RoomFrame image={BACKGROUNDS[info.background || 0] ?? null} theme={(info.background || 0) > 3 && (!info.bg_until || info.bg_until > Date.now()) ? info.background! : 0}>
-      <View style={s.shade}>
-        <Sparkles />
+    <RoomFrame image={BACKGROUNDS[info.background || 0] ?? null} theme={(info.background || 0) < LAYOUT_BASE && (info.background || 0) > 3 && (!info.bg_until || info.bg_until > Date.now()) ? info.background! : 0}>
+      <View style={[s.shade, !!layout && { backgroundColor: 'transparent' }]} onLayout={(e) => setSize(e.nativeEvent.layout)}>
+        {layout ? <Image source={layout.image} resizeMode="stretch" style={StyleSheet.absoluteFill} /> : <Sparkles />}
         <View style={s.header}>
           <Pressable onPress={() => setAbout(true)}><Image style={s.cover} source={picture('cover', info.id)} /></Pressable>
           <View style={{ flex: 1 }}>
             <Text style={s.bold} numberOfLines={1}>{FLAGS[info.country || ''] || '🌍'} {info.name}</Text>
             {info.id.length === 3 ? <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}><RoomNumber id={info.id} size={18} /><Text style={s.dim}>👥 {people.length}</Text></View> : <Text style={s.dim}>ID {info.no || '…'}  👥 {people.length}</Text>}
           </View>
-          {owner && <Button title="⚙️" onPress={() => setEdit({ ...info })} />}
-          <Button title="🚪" onPress={() => setPower(true)} />
+          <Pressable onPress={() => setMenu('main')}><Image style={s.tool} source={require('./assets/ui/gear.png')} /></Pressable>
+          <Pressable onPress={() => setPower(true)}><Image style={s.tool} source={require('./assets/ui/leave.png')} /></Pressable>
         </View>
+        <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: 'rgba(255,255,255,0.35)', marginTop: 6 }} />
         {club && <ClubTrophy club={club} load={() => api('/api/club/top', token, 'POST', { room: room.id }).then((list: Gifter[]) => { if (list.length) framesFor(list.map((g) => g.uid), (ids) => api(`/api/worn?u=${ids}`, token)).then((w) => setWorn((old) => ({ ...old, ...w }))).catch(() => {}); return list; })} face={(g, size) => <Avatar source={picture('avatar', g.uid)} size={size} frame={worn[g.uid] || ''} />} />}
         {called && <Pressable style={s.button} onPress={() => { const c = called; setCalled(null); take(c.seat).catch(fail); }}><Text style={s.bold}>🎙 {called.from} invited you to mic {called.seat + 1}. Accept</Text></Pressable>}
         {pk && <PkBoard pk={pk} mod={mod} end={() => call('pkend').catch(() => {})} stop={() => call('pkstop').catch(fail)} />}
@@ -477,18 +507,11 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
         {ask !== '' && !playing && <Pressable style={s.button} onPress={() => call('pkaccept').then(() => setAsk('')).catch(fail)}><Text style={s.bold}>⚔️ PK invite. Tap to accept</Text></Pressable>}
         <BagTop bag={bag} banner={banner} go={onGo} grab={() => call('grab').catch(fail)} />
         {update.ready && <Pressable style={s.button} onPress={update.apply}><Text style={s.bold}>🚀 Update now</Text></Pressable>}
-        <View style={[s.wrap, { marginTop: 24 }]}>
-          {(teams && seats.length >= 8 ? [0, 1, 4, 5, 2, 3, 6, 7] : seats.map((_, i) => i)).map((i) => { const seat = seats[i]; return (
-            <Pressable key={i} style={[s.seat, teams && { borderRadius: 14, backgroundColor: i < 4 ? 'rgba(229,57,80,0.45)' : 'rgba(30,136,229,0.45)' }]} onPress={() => live.current.seat === i ? take(i).catch(fail) : seat?.uid ? setWho(seat.uid) : setPick(i)}>
-              <FireSeat talking={!!seat?.sid && talking.split(',').includes(seat.sid)}>
-              {seat?.uid && worn[seat.uid] ? <Avatar source={picture('avatar', seat.uid)} size={32} frame={worn[seat.uid]} /> : (
-              <View style={s.circle}>{seat?.uid ? <Image style={s.avatar} source={picture('avatar', seat.uid)} /> : <Text style={s.heart}>{seat ? '🎙' : locks.includes(i) ? '🔒' : '♡'}</Text>}</View>)}
-              </FireSeat>
-              <Name rank={seat?.rank} style={s.text} lines={1}>{seat?.name || `No. ${i + 1}`}</Name>
-              {!!seat?.crole && <Text style={s.role}>{ROOM_ROLES[seat.crole]}</Text>}
-            </Pressable>
-          ); })}
-        </View>
+        {layout ? (
+          <View onLayout={(e) => setAreaY(e.nativeEvent.layout.y)} style={{ height: Math.max(0, Math.max(...order.map((_, pos) => layout.seats[pos][1] * size.height)) - areaY + 62) }}>
+            {order.map((i, pos) => seatView(i, { position: 'absolute', width: 84, marginBottom: 0, left: layout.seats[pos][0] * size.width - 52, top: layout.seats[pos][1] * size.height - areaY - 28 }))}
+          </View>
+        ) : <View style={[s.wrap, { marginTop: 24 }]}>{order.map((i) => seatView(i))}</View>}
         <ScrollView style={{ flex: 1 }}>
           {lines.map((line) => (
             <Reveal key={line.key}>
@@ -506,26 +529,54 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
           setRole={owner && who !== room.id ? (role) => api('/api/club/role', token, 'POST', { uid: who, role }).then(() => call('roles')) : undefined} makeOfficial={(remove) => api('/api/official', token, 'POST', { uid: who, remove })} />}
         {gifts && <Pressable style={[StyleSheet.absoluteFill, { zIndex: 20, elevation: 20 }]} onPress={() => setGifts(false)} />}
         {gifts && <View style={{ zIndex: 21, elevation: 21 }}><GiftPanel balance={balance} key={giftTo} first={giftTo} people={people.filter((p) => p.uid !== myUid)} send={(gift, to, n) => call('gift', { gift, to, n }).then(loadBalance).catch(fail)} /></View>}
+        {!!text.trim() && <Pressable style={{ alignSelf: 'flex-end', marginBottom: 6 }} onPress={say}><Image style={{ width: 176, height: 44 }} source={require('./assets/ui/send.png')} /></Pressable>}
         <View style={s.bar}>
           <View style={{ flex: 1 }}><Field placeholder="Say something" value={text} onChangeText={setText} onSubmitEditing={say} /></View>
-          {['😊', muted ? '🔇' : '🎙', '🎮', '🎁'].map((icon, i) => (
-            <Pressable key={i} style={({ pressed }) => [s.orb, pressed && { transform: [{ scale: 0.88 }] }]} onPress={[() => setEmoji(!emoji), mute, () => setPlaying(true), () => setGifts(!gifts)][i]}><Text style={s.icon}>{icon}</Text></Pressable>
+          {([['emoji', () => setEmoji(!emoji)], ['mic', mute], ['game', () => setPlaying(true)], ['gift', () => setGifts(!gifts)]] as const).map(([name, press]) => (
+            <Pressable key={name} style={({ pressed }) => [s.pic, pressed && { transform: [{ scale: 0.88 }] }]} onPress={press}>
+              <Image style={s.pic} source={ICONS[name]} />
+              {name === 'mic' && muted && <Text style={s.off}>🚫</Text>}
+            </Pressable>
           ))}
         </View>
         <Modal visible={playing} animationType="slide" onRequestClose={() => setPlaying(false)}>
-          <ScrollView style={{ backgroundColor: '#12062a' }}><Button title="✕ Back to room" onPress={() => setPlaying(false)} /><View style={s.dock}>
-            <View style={s.dockBox}><Arena pk={pk} ask={ask} note={note} team={() => call('pk', { team: true }).then(() => setPlaying(false)).catch(fail)} start={(no) => call('pk', { no }).then((r) => setNote(r.wait || '')).catch(fail)} accept={() => call('pkaccept').then(() => { setAsk(''); setPlaying(false); }).catch(fail)} /></View>
-            <View style={s.dockBox}><BagButton send={(amount) => call('bag', { amount }).then(() => setPlaying(false)).catch(fail)} /></View>
-          </View><GameHub request={(path, method, body) => api(path, token, method, body)} /></ScrollView>
+          <ScrollView style={{ backgroundColor: '#12062a' }}><Button title="✕ Back to room" onPress={() => setPlaying(false)} /><GameHub request={(path, method, body) => api(path, token, method, body)} /></ScrollView>
         </Modal>
-        {(pick !== null || power) && (
+        {menu !== '' && (
+          <Modal transparent animationType="slide" onRequestClose={() => setMenu('')}>
+            <Pressable style={{ flex: 1 }} onPress={() => setMenu('')} />
+            <View style={[s.sheet, { backgroundColor: '#161b40' }]}>
+              <Text style={[s.heading, { marginBottom: 14 }]}>{menu === 'main' ? 'Room settings' : menu === 'members' ? 'Members' : menu === 'pk' ? 'Room PK' : 'Lucky packet'}</Text>
+              {menu === 'main' && <View style={s.grid}>{tiles.map(([icon, label, color, press]) => (
+                <Pressable key={label} style={{ width: '25%', alignItems: 'center', marginBottom: 14 }} onPress={press}>
+                  <View style={[s.tile, { backgroundColor: color }]}><Text style={{ fontSize: 26 }}>{icon}</Text></View>
+                  <Text style={[s.text, { textAlign: 'center' }]}>{label}</Text>
+                </Pressable>
+              ))}</View>}
+              {menu === 'members' && <ScrollView style={{ maxHeight: 320 }}>{people.filter((p) => p.uid).map((p) => <Button key={p.id} title={p.name} onPress={() => { setMenu(''); setWho(p.uid!); }} />)}</ScrollView>}
+              {menu === 'pk' && <Arena pk={pk} ask={ask} note={note} team={() => call('pk', { team: true }).then(() => setMenu('')).catch(fail)} start={(no) => call('pk', { no }).then((r) => setNote(r.wait || '')).catch(fail)} accept={() => call('pkaccept').then(() => { setAsk(''); setMenu(''); }).catch(fail)} />}
+              {menu === 'bag' && <BagButton send={(amount) => call('bag', { amount }).then(() => setMenu('')).catch(fail)} />}
+            </View>
+          </Modal>
+        )}
+        {power && (
+          <Modal transparent animationType="fade" onRequestClose={() => setPower(false)}>
+            <Pressable style={s.veil} onPress={() => setPower(false)}>
+              <View style={s.card}>
+                <Image style={{ width: 56, height: 56 }} source={require('./assets/ui/leave.png')} />
+                <Text style={s.heading}>Leave this room?</Text>
+                <Text style={s.dim}>The room stays live for everyone else.</Text>
+                <Pressable style={s.green} onPress={() => { setPower(false); onMin(); }}><Text style={s.bold}>⤡  Minimize</Text></Pressable>
+                <Pressable style={s.green} onPress={onExit}><Text style={s.bold}>⎋  Leave Room</Text></Pressable>
+              </View>
+            </Pressable>
+          </Modal>
+        )}
+        {pick !== null && (
           <Modal transparent animationType="slide" onRequestClose={() => { setPick(null); setPower(false); }}>
             <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.4)' }} onPress={() => { setPick(null); setPower(false); }} />
             <View style={s.sheet}>
-              {power ? <>
-                <Button title="➖ Minimize" onPress={() => { setPower(false); onMin(); }} />
-                <Button title="🚪 Exit room" onPress={onExit} />
-              </> : inviting ? <ScrollView style={{ maxHeight: 320 }}>
+              {inviting ? <ScrollView style={{ maxHeight: 320 }}>
                 {people.filter((p) => p.uid && !seats.some((x) => x?.uid === p.uid)).map((p) => <Button key={p.id} title={`Invite ${p.name}`} onPress={() => { call('invite', { uid: p.uid, seat: pick }).catch(fail); setPick(null); setInviting(false); }} />)}
                 <Button title="Back" onPress={() => setInviting(false)} />
               </ScrollView> : <>
@@ -553,28 +604,33 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
       </View>
       <Modal visible={!!edit} transparent animationType="slide" onRequestClose={() => setEdit(null)}>
         {edit && (
-          <View style={s.sheet}>
+          <ScrollView style={{ marginTop: 80 }} contentContainerStyle={s.sheet}>
             <Text style={s.heading}>Edit room</Text>
             <Field placeholder="Room name" value={edit.name} onChangeText={(name) => setEdit({ ...edit, name })} />
             <Button title={edit.image ? 'Room image selected ✓' : 'Upload room image'} onPress={() => pickImage().then((image) => image && setEdit({ ...edit, image })).catch(fail)} />
-            <Text style={s.text}>Background</Text>
+            <Text style={s.text}>Seat designs (8 mics)</Text>
             <View style={s.wrap}>
-              {BACKGROUNDS.map((b, i) => (
-                <Pressable key={i} onPress={() => setEdit({ ...edit, background: i })}>{b ? <Image source={b} style={[s.thumb, (edit.background || 0) === i && s.chosen]} /> : <RoomBackground style={[s.thumb, (edit.background || 0) === i ? s.chosen : {}]} />}</Pressable>
-              ))}
+              {LAYOUTS.map((l, i) => <Pressable key={i} onPress={() => setEdit({ ...edit, background: LAYOUT_BASE + i, seats: 8 })}><Image source={l.image} style={[{ width: 72, height: 128, margin: 4, borderRadius: 8 }, edit.background === LAYOUT_BASE + i && s.chosen]} /></Pressable>)}
             </View>
-            <Text style={s.text}>Mic seats</Text>
-            <Choices items={[3, 5, 8]} value={edit.seats} onPick={(n) => setEdit({ ...edit, seats: n })} />
             <Button title="Save" onPress={() => saveRoom().catch(fail)} />
             <Button title="Cancel" onPress={() => setEdit(null)} />
-          </View>
+          </ScrollView>
         )}
       </Modal>
     </RoomFrame>
   );
 }
 
+const ICONS = { emoji: require('./assets/ui/emoji.png'), mic: require('./assets/ui/mic.png'), game: require('./assets/ui/game.png'), gift: require('./assets/ui/gift.png') };
+
 const s = StyleSheet.create({
+  tool: { width: 42, height: 42 },
+  pic: { width: 46, height: 46, marginLeft: 4 },
+  off: { position: 'absolute', right: -2, bottom: -2, fontSize: 18 },
+  tile: { width: 58, height: 58, borderRadius: 18, backgroundColor: '#4a5ae8', alignItems: 'center', justifyContent: 'center', marginBottom: 4 },
+  veil: { flex: 1, backgroundColor: 'rgba(0,0,0,0.65)', justifyContent: 'center', padding: 18 },
+  card: { backgroundColor: '#0f1030', borderRadius: 26, borderWidth: 1, borderColor: '#2fbf82', padding: 22, alignItems: 'center', gap: 10 },
+  green: { alignSelf: 'stretch', alignItems: 'center', padding: 15, borderRadius: 30, backgroundColor: '#1f9d68' },
   role: { color: '#fff', fontSize: 9, fontWeight: '900', backgroundColor: '#6a1b9a', borderRadius: 8, paddingHorizontal: 5, overflow: 'hidden' },
   dock: { flexDirection: 'row', gap: 8, marginTop: 8, padding: 8, borderRadius: 22, backgroundColor: 'rgba(30,14,54,0.95)', borderWidth: 1, borderColor: '#ffd36b', borderBottomWidth: 6, elevation: 16 },
   dockBox: { flex: 1, justifyContent: 'center', padding: 6, borderRadius: 16, backgroundColor: '#3b1d63', borderBottomWidth: 4, borderColor: '#1b0b33', elevation: 8 },
@@ -590,7 +646,7 @@ const s = StyleSheet.create({
   wrap: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', marginVertical: 8 },
   chip: { borderWidth: 1, borderColor: '#6d4a93', borderRadius: 18, paddingHorizontal: 12, paddingVertical: 8, margin: 4 },
   selected: { backgroundColor: '#b3246b' },
-  tile: { width: '31.8%', aspectRatio: 0.85, margin: '0.75%' },
+  roomTile: { width: '31.8%', aspectRatio: 0.85, margin: '0.75%' },
   tag: { color: '#fff', backgroundColor: 'rgba(0,0,0,0.5)', alignSelf: 'flex-start', borderRadius: 8, paddingHorizontal: 6, margin: 4 },
   floating: { position: 'absolute', right: 8, bottom: 12, backgroundColor: '#b3246b', borderRadius: 28, padding: 16 },
   header: { flexDirection: 'row', alignItems: 'center', gap: 6 },

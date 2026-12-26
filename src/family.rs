@@ -75,7 +75,7 @@ impl Directory {
                 if !["admin", "member"].contains(&new.as_str()) && !(leader && new == "co") { return fail("Not allowed", 403); }
                 let limit = match new.as_str() { "co" => 2, "admin" => 5, _ => usize::MAX };
                 if other != new && f.people.iter().filter(|p| p.role == new).count() >= limit {
-                    return fail(if new == "co" { "Sirf 2 Co-Leader ban sakte hain" } else { "Sirf 5 Admin ban sakte hain" }, 400);
+                    return fail(if new == "co" { "Only 2 Co-Leaders are allowed" } else { "Only 5 Admins are allowed" }, 400);
                 }
                 for p in f.people.iter_mut().filter(|p| p.uid == target) { p.role = new.clone(); }
             }
@@ -113,7 +113,7 @@ impl Directory {
             "checkin" if !role.is_empty() => {
                 let day = Date::now().as_millis() / 86_400_000;
                 for p in f.people.iter_mut().filter(|p| p.uid == uid) {
-                    if p.day == day { return fail("Aaj ka inaam le chuke hain", 400); }
+                    if p.day == day { return fail("You already claimed today's reward", 400); }
                     p.day = day;
                 }
                 f.exp += 700;
@@ -124,10 +124,10 @@ impl Directory {
                 let need: u64 = if action == "task30" { 30 } else { 60 };
                 let day = today();
                 if self.load::<u64>(format!("mic:{uid}:{day}")).await.unwrap_or(0) < need * 60_000 {
-                    return fail("Mic time abhi poora nahi hua (seat chhorne par ginti hoti hai)", 400);
+                    return fail("Not enough mic time yet (it is counted when you leave the seat)", 400);
                 }
                 let claimed = format!("claim:{uid}:{day}:{action}");
-                if self.load::<bool>(claimed.clone()).await.is_some() { return fail("Aaj ka inaam le chuke hain", 400); }
+                if self.load::<bool>(claimed.clone()).await.is_some() { return fail("You already claimed today's reward", 400); }
                 self.write(claimed, &true).await?;
                 f.exp += 700;
                 f.weekly += 700;

@@ -66,7 +66,7 @@ export function Recharge({ request, onBack }: { request: (path: string, method?:
   const sellers = data.sellers;
 
   const contact = async (seller: Seller) => {
-    const text = `Salam, mujhe coins chahiye.\nMeri ID: ${data.uid}\nCoins: ${num(pack.coins + pack.bonus)}\nQeemat: ${price(pack.usd)} ($${pack.usd})`;
+    const text = `Hello, I would like to buy coins.\nMy ID: ${data.uid}\nCoins: ${num(pack.coins + pack.bonus)}\nPrice: ${price(pack.usd)} ($${pack.usd})`;
     await Linking.openURL(`https://wa.me/${seller.whatsapp.replace(/\D/g, '')}?text=${encodeURIComponent(text)}`);
     const history = await request('/api/recharge/request', 'POST', { usd: pack.usd, seller: seller.name });
     setData({ ...data, history });
@@ -102,7 +102,7 @@ export function Recharge({ request, onBack }: { request: (path: string, method?:
         ) : view === 'Sellers' ? (
           <View>
             <Text style={s.amount}>Coin Sellers</Text>
-            {sellers.length === 0 && <Text style={s.dim}>Abhi koi coin seller nahi hai.</Text>}
+            {sellers.length === 0 && <Text style={s.dim}>No coin sellers yet.</Text>}
             {sellers.map((x) => (
               <Pressable key={x.whatsapp} style={s.row} onPress={() => contact(x).catch((e) => Alert.alert('Problem', e.message))}>
                 <Text style={[s.bold, { flex: 1 }]}>👤 {x.name} {x.official ? '✅ Official' : ''}</Text>
@@ -115,7 +115,7 @@ export function Recharge({ request, onBack }: { request: (path: string, method?:
             {data.received.map((r) => (
               <View key={`r${r.at}`} style={s.row}><Text style={[s.bold, { flex: 1 }]}>{r.name}</Text><Text style={s.bonus}>{r.sent ? '-' : '+'}{num(r.coins)}</Text></View>
             ))}
-            {data.history.length === 0 && <Text style={s.dim}>Abhi koi request nahi.</Text>}
+            {data.history.length === 0 && <Text style={s.dim}>No requests yet.</Text>}
             {data.history.map((h) => (
               <View key={h.at} style={s.row}>
                 <Text style={[s.bold, { flex: 1 }]}>{num(h.coins)} coins{'\n'}<Text style={s.dim}>{h.seller} • {new Date(h.at).toLocaleDateString()}</Text></Text>

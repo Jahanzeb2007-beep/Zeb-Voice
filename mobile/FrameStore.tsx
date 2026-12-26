@@ -48,7 +48,7 @@ export function FrameStore({ mine, photo, request }: { mine: boolean; photo: Ima
   const list = mine ? FRAMES.filter((f) => f.id in store.owned) : FRAMES;
   const shown = pick || list.find((f) => f.id === store.worn) || list[0];
   const owned = !!shown && shown.id in store.owned;
-  const locked = (f: FrameItem) => Alert.alert(f.name, `${f.lock || `Jab aapka SVIP ${f.svip} open hoga`} to yeh frame aap ke Backpack mein aa jayega. Wahan se Use dabayein.`);
+  const locked = (f: FrameItem) => Alert.alert(f.name, `${f.lock || `Reach SVIP ${f.svip}`}. The frame then appears in your Backpack, where you can tap Use.`);
   const price = plan === '7' ? shown?.week : plan === '30' ? MONTH_PRICE : LIFE_PRICE;
   const until = shown ? store.owned[shown.id] : 0;
 
@@ -59,21 +59,21 @@ export function FrameStore({ mine, photo, request }: { mine: boolean; photo: Ima
       <View style={s.center}>{shown && <Avatar source={photo} size={96} frame={shown.id} />}</View>
       <FlatList
         data={list} numColumns={3} keyExtractor={(f) => f.id} extraData={[store, shown]}
-        ListEmptyComponent={<Text style={s.text}>Abhi koi frame nahi.</Text>}
+        ListEmptyComponent={<Text style={s.text}>No frames yet.</Text>}
         renderItem={({ item }) => (
           <Pressable style={[s.tile, shown?.id === item.id && s.chosen]} onPress={() => { setPick(item); const shut = !!(item.svip || item.lock) && !(item.id in store.owned); beep(shut ? 'locked' : 'select'); if (shut) locked(item); }}>
             <Animated source={item.image} style={s.art} autoplay={shown?.id === item.id} />
             <Text style={s.text}>{item.name}</Text>
-            <Text style={s.gold}>{item.id === store.worn ? '✓ Laga hua' : item.id in store.owned ? 'Aapka' : item.svip ? `🔒 SVIP ${item.svip} only` : item.lock ? '🔒 Info' : `🪙 ${item.week!.toLocaleString()}`}</Text>
+            <Text style={s.gold}>{item.id === store.worn ? '✓ In use' : item.id in store.owned ? 'Owned' : item.svip ? `🔒 SVIP ${item.svip} only` : item.lock ? '🔒 Info' : `🪙 ${item.week!.toLocaleString()}`}</Text>
           </Pressable>
         )}
       />
       {shown && (
         <View>
-          {owned && <Text style={s.text}>{until ? `${Math.ceil((until - Date.now()) / 86400000)} din baqi` : 'Lifetime'}</Text>}
+          {owned && <Text style={s.text}>{until ? `${Math.ceil((until - Date.now()) / 86400000)} days left` : 'Lifetime'}</Text>}
           {!!shown.week && until !== 0 && (
             <View style={s.row}>
-              {[['7', `7 din\n${shown.week.toLocaleString()}`], ['30', `1 mahina\n${MONTH_PRICE.toLocaleString()}`], ['life', `Lifetime\n${LIFE_PRICE.toLocaleString()}`]].map(([id, label]) => (
+              {[['7', `7 days\n${shown.week.toLocaleString()}`], ['30', `1 month\n${MONTH_PRICE.toLocaleString()}`], ['life', `Lifetime\n${LIFE_PRICE.toLocaleString()}`]].map(([id, label]) => (
                 <Pressable key={id} style={[s.plan, plan === id && s.chosen]} onPress={() => setPlan(id)}><Text style={s.text}>{label}</Text></Pressable>
               ))}
             </View>
@@ -81,7 +81,7 @@ export function FrameStore({ mine, photo, request }: { mine: boolean; photo: Ima
           <View style={s.row}>
             {owned && <Pressable disabled={busy} style={s.button} onPress={() => run('/api/store/use', { id: store.worn === shown.id ? '' : shown.id })}><Text style={s.text}>{store.worn === shown.id ? 'Utaarein' : 'Use'}</Text></Pressable>}
             {!!shown.week && until !== 0 && <Pressable disabled={busy} style={s.button} onPress={() => run('/api/store/buy', { id: shown.id, plan })}><Text style={s.text}>Buy 🪙 {price?.toLocaleString()}</Text></Pressable>}
-            {!!(shown.svip || shown.lock) && !owned && <Pressable style={s.button} onPress={() => locked(shown)}><Text style={s.text}>🔒 Kab milega?</Text></Pressable>}
+            {!!(shown.svip || shown.lock) && !owned && <Pressable style={s.button} onPress={() => locked(shown)}><Text style={s.text}>🔒 How to get it?</Text></Pressable>}
           </View>
         </View>
       )}

@@ -29,7 +29,7 @@ function useClubs(request: Props['request']) {
 function enter(club: Club, clubs: Club[], open: Props['open']) {
   if (club.active) return open(club);
   const other = clubs.find((c) => c.active && c.id !== '786') || clubs.find((c) => c.active);
-  Alert.alert(`${club.country} CS`, 'Is country ka CS abhi nahi bana. Active room mein jayein?', [{ text: 'Nahi' }, { text: 'Haan', onPress: () => other && open(other) }]);
+  Alert.alert(`${club.country} CS`, 'This country has no CS yet. Go to an active room?', [{ text: 'No' }, { text: 'Yes', onPress: () => other && open(other) }]);
 }
 
 // The Official and every CS club look the same; only user rooms differ.
@@ -65,7 +65,7 @@ export function RoomSearch({ request, open, rooms, openRoom }: Props & { rooms: 
     if (club) return enter(club, clubs, open);
     const room = text.length > 2 && rooms.find((r) => r.no === text || r.name.toLowerCase().includes(text));
     if (room) return openRoom(room.id);
-    Alert.alert('Nahi mila', 'Is number ya naam ka room nahi hai.');
+    Alert.alert('Not found', 'No room has this number or name.');
   };
   return (
     <View style={{ flex: 1, gap: 10 }}>

@@ -43,8 +43,8 @@ export function Welcome({ login }: { login: (body: object) => Promise<void> }) {
     await GoogleSignin.signOut().catch(() => {}); // always start with a fresh account list
     const r = await GoogleSignin.signIn();
     // Never go back to this screen without saying why.
-    if (r.type !== 'success') throw new Error('Google ne sign-in cancel kar diya. Google Cloud mein Android client (package com.zeb.voice + SHA-1) aur Publish app check karein.');
-    if (!r.data.idToken) throw new Error('Google ne ID token nahi diya. Web client ID check karein.');
+    if (r.type !== 'success') throw new Error('Google cancelled the sign-in. Check the Android client (package com.zeb.voice + SHA-1) and Publish app in Google Cloud.');
+    if (!r.data.idToken) throw new Error('Google did not return an ID token. Check the web client ID.');
     await login({ google: r.data.idToken, device: Application.getAndroidId() });
   };
   const [mail, setMail] = useState(false);
