@@ -652,7 +652,8 @@ struct Profile {
 }
 
 fn seat_limit(info: &Value) -> usize {
-    info["seats"].as_u64().map_or(SEATS, |n| n as usize).min(SEATS)
+    // App rooms always have the 8 mics of their design.
+    info["seats"].as_u64().map_or(SEATS, |_| 8)
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -1048,7 +1049,8 @@ impl DurableObject for Directory {
                 room.name = if official { "Zeb Voice Official".into() } else { format!("{country} Customer Support") };
                 room.owner = if official { "Official".into() } else { "CS".into() };
                 room.country = if official { "Pakistan".into() } else { country.into() };
-                (room.seats, room.background, room.bg_until) = (8, if official { 11 } else { 14 }, 0);
+                let design = if room.background >= 100 { room.background } else if official { 11 } else { 14 };
+                (room.seats, room.background, room.bg_until) = (8, design, 0);
                 stored = Some(room);
             }
             if let Some(mut room) = stored {

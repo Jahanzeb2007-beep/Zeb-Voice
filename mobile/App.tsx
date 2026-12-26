@@ -24,7 +24,6 @@ import { LAYOUTS, LAYOUT_BASE } from './layouts';
 import InCallManager from 'react-native-incall-manager';
 import { Page, soon } from './screens';
 import { C } from './theme';
-import { ThemeBg, ThemeStore } from './Themes';
 import { Club, Clubs, RoomNumber, RoomSearch, RANK } from './Clubs';
 import { FireSeat } from './LuxeFx';
 import { Luxe, TopCards } from './LuxeCards';
@@ -78,7 +77,6 @@ export default function App() {
   const [token, setToken] = useState('');
   const [me, setMe] = useState<Profile>({});
   const [tab, setTab] = useState('Home');
-  const [shop, setShop] = useState('Frames');
   const [sub, setSub] = useState('Popular');
   const [rooms, setRooms] = useState<Room[]>(() => read<Room[]>('rooms', []));
   const [room, setRoom] = useState<Room | null>(null);
@@ -243,8 +241,7 @@ export default function App() {
         </ScrollView>
       ) : tab === 'Store' || tab === 'Backpack' ? (
         <View style={{ flex: 1 }}>
-          {tab === 'Store' && <Choices items={['Frames', 'Themes']} value={shop} onPick={setShop} />}
-          {tab === 'Store' && shop === 'Themes' ? <ThemeStore request={(path, method, body) => api(path, token, method, body)} /> : <FrameStore key={tab} mine={tab === 'Backpack'} photo={picture('avatar', me.uid || '')} request={(path, method, body) => api(path, token, method, body)} />}
+                    {<FrameStore key={tab} mine={tab === 'Backpack'} photo={picture('avatar', me.uid || '')} request={(path, method, body) => api(path, token, method, body)} />}
         </View>
       ) : tab === 'Coins' ? (
         <Recharge request={(path, method, body) => api(path, token, method, body)} onBack={() => setTab('Profile')} />
@@ -296,11 +293,6 @@ export default function App() {
       {room && min && <Pressable style={s.bubble} onPress={() => setMin(false)}><Image style={s.avatar} source={picture('cover', room.id)} /></Pressable>}
     </View>
   );
-}
-
-function RoomFrame({ image, theme, children }: { image: number | null; theme: number; children: React.ReactNode }) {
-  if (theme) return <ThemeBg bg={theme}>{children}</ThemeBg>;
-  return image ? <ImageBackground style={s.fill} source={image}>{children}</ImageBackground> : <RoomBackground style={s.fill}>{children}</RoomBackground>;
 }
 
 function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin: () => void; update: ReturnType<typeof useAutoUpdate>; onGo: (id: string) => void; room: Room; token: string; owner: boolean; onExit: () => void }) {
@@ -462,16 +454,18 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
   useEffect(() => { if (gifts) loadBalance(); }, [gifts]);
   const teams = !!pk?.team && pk.until > Date.now();
   const chosen = info.background || 0;
-  const layout = LAYOUTS[chosen - LAYOUT_BASE] ?? (chosen <= 3 && seats.length === 8 ? LAYOUTS[0] : undefined);
+  // Every room uses one of the designs; the picture keeps its own shape, so nothing is stretched or cut.
+  const layout = LAYOUTS[chosen - LAYOUT_BASE] ?? LAYOUTS[0];
+  const artHeight = size.width / layout.ratio;
   const order = teams && seats.length >= 8 ? [0, 1, 4, 5, 2, 3, 6, 7] : seats.map((_, i) => i);
   const seatView = (i: number, place?: object) => {
     const seat = seats[i];
     const face = seat?.uid && worn[seat.uid] ? <Avatar source={picture('avatar', seat.uid)} size={32} frame={worn[seat.uid]} />
-      : <View style={[s.circle, !!layout && !seat && { borderWidth: 0, backgroundColor: 'transparent' }]}>{seat?.uid ? <Image style={s.avatar} source={picture('avatar', seat.uid)} /> : <Text style={s.heart}>{seat ? '🎙' : locks.includes(i) ? '🔒' : layout ? '' : '♡'}</Text>}</View>;
+      : <View style={[s.circle, !seat && { borderWidth: 0, backgroundColor: 'transparent' }]}>{seat?.uid ? <Image style={s.avatar} source={picture('avatar', seat.uid)} /> : <Text style={s.heart}>{seat ? '🎙' : locks.includes(i) ? '🔒' : ''}</Text>}</View>;
     return (
       <Pressable key={i} style={[s.seat, teams && { borderRadius: 14, backgroundColor: i < 4 ? 'rgba(229,57,80,0.45)' : 'rgba(30,136,229,0.45)' }, place]} onPress={() => live.current.seat === i ? take(i).catch(fail) : seat?.uid ? setWho(seat.uid) : setPick(i)}>
-        {layout && !seat ? face : <FireSeat talking={!!seat?.sid && talking.split(',').includes(seat.sid)}>{face}</FireSeat>}
-        <Name rank={seat?.rank} style={s.text} lines={1}>{seat?.name || `No. ${i + 1}`}</Name>
+        <View style={{ transform: [{ scale: 0.72 }], marginVertical: -7 }}>{!seat ? face : <FireSeat talking={!!seat.sid && talking.split(',').includes(seat.sid)}>{face}</FireSeat>}</View>
+        <Name rank={seat?.rank} style={s.seatName} lines={1}>{seat?.name || `No. ${i + 1}`}</Name>
         {!!seat?.crole && <Text style={s.role}>{ROOM_ROLES[seat.crole]}</Text>}
       </Pressable>
     );
@@ -487,9 +481,9 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
     ['🎁', 'Lucky packet', GREEN, () => setMenu('bag')], ['📣', 'Gather members', GREEN, later], ['🪑', 'Free seat', GREEN, later],
   ];
   return (
-    <RoomFrame image={BACKGROUNDS[info.background || 0] ?? null} theme={(info.background || 0) < LAYOUT_BASE && (info.background || 0) > 3 && (!info.bg_until || info.bg_until > Date.now()) ? info.background! : 0}>
-      <View style={[s.shade, !!layout && { backgroundColor: 'transparent' }]} onLayout={(e) => setSize(e.nativeEvent.layout)}>
-        {layout ? <Image source={layout.image} resizeMode="stretch" style={StyleSheet.absoluteFill} /> : <Sparkles />}
+    <View style={s.fill}>
+      <View style={[s.shade, { backgroundColor: '#0d0620' }]} onLayout={(e) => setSize(e.nativeEvent.layout)}>
+        <Image source={layout.image} style={{ position: 'absolute', top: 0, left: 0, width: size.width, height: artHeight }} />
         <View style={s.header}>
           <Pressable onPress={() => setAbout(true)}><Image style={s.cover} source={picture('cover', info.id)} /></Pressable>
           <View style={{ flex: 1 }}>
@@ -507,11 +501,9 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
         {ask !== '' && !playing && <Pressable style={s.button} onPress={() => call('pkaccept').then(() => setAsk('')).catch(fail)}><Text style={s.bold}>⚔️ PK invite. Tap to accept</Text></Pressable>}
         <BagTop bag={bag} banner={banner} go={onGo} grab={() => call('grab').catch(fail)} />
         {update.ready && <Pressable style={s.button} onPress={update.apply}><Text style={s.bold}>🚀 Update now</Text></Pressable>}
-        {layout ? (
-          <View onLayout={(e) => setAreaY(e.nativeEvent.layout.y)} style={{ height: Math.max(0, Math.max(...order.map((_, pos) => layout.seats[pos][1] * size.height)) - areaY + 62) }}>
-            {order.map((i, pos) => seatView(i, { position: 'absolute', width: 84, marginBottom: 0, left: layout.seats[pos][0] * size.width - 52, top: layout.seats[pos][1] * size.height - areaY - 28 }))}
-          </View>
-        ) : <View style={[s.wrap, { marginTop: 24 }]}>{order.map((i) => seatView(i))}</View>}
+        <View onLayout={(e) => setAreaY(e.nativeEvent.layout.y)} style={{ height: Math.max(0, Math.max(...order.map((_, pos) => layout.seats[pos]?.[1] ?? 0)) * artHeight - areaY + 48) }}>
+          {order.slice(0, layout.seats.length).map((i, pos) => seatView(i, { position: 'absolute', width: 72, marginBottom: 0, left: layout.seats[pos][0] * size.width - 46, top: layout.seats[pos][1] * artHeight - areaY - 28 }))}
+        </View>
         <ScrollView style={{ flex: 1 }}>
           {lines.map((line) => (
             <Reveal key={line.key}>
@@ -617,7 +609,7 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
           </ScrollView>
         )}
       </Modal>
-    </RoomFrame>
+    </View>
   );
 }
 
@@ -640,6 +632,7 @@ const s = StyleSheet.create({
   shade: { flex: 1, backgroundColor: 'rgba(18,6,34,0.3)', paddingTop: 44, paddingHorizontal: 10, paddingBottom: 28 },
   fill: { flex: 1, justifyContent: 'space-between' },
   heading: { color: '#ffd36b', fontSize: 22, fontWeight: '700', marginBottom: 8 },
+  seatName: { color: '#fff', fontSize: 11 },
   text: { color: '#fff' }, bold: { color: '#fff', fontWeight: '700' }, dim: { color: '#c3b3dc' }, name: { color: '#ffd36b', fontWeight: '700' },
   input: { borderWidth: 1, borderColor: 'rgba(255,211,107,0.5)', backgroundColor: 'rgba(48,26,78,0.88)', color: '#fff', borderRadius: 22, paddingHorizontal: 16, paddingVertical: 10, marginVertical: 4 },
   button: { borderWidth: 1, borderColor: '#ffd36b', elevation: 8, backgroundColor: '#b3246b', borderRadius: 22, paddingHorizontal: 16, paddingVertical: 10, margin: 3, alignItems: 'center' },
