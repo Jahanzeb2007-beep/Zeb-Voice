@@ -80,6 +80,14 @@ impl Pk {
 #[derive(Serialize, Deserialize)]
 struct Bag { owner: String, amount: u64, at: u64, grabs: Vec<(String, bool, u64)>, #[serde(default)] room: String }
 
+/// Taps for the Pulse round and Echo-Duel: uid -> (name, taps, last message time).
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default)]
+struct Pulse { ends: u64, done: bool, told: u64, taps: std::collections::BTreeMap<String, (String, u64, u64)> }
+impl Pulse {
+    fn top(&self) -> Option<(&String, &(String, u64, u64))> { self.taps.iter().max_by_key(|x| x.1.1) }
+}
+
 /// Gift timer: points each person received while it runs.
 #[derive(Serialize, Deserialize, Default)]
 #[serde(default)]
@@ -127,7 +135,7 @@ struct Person {
     #[serde(default)]
     muted: bool,
     #[serde(default)]
-    cam: bool, // live video on (phone to phone)
+    peer_pull: Option<String>, // SFU session for the other room during a PK
     #[serde(default)]
     music: bool, // only one person in a room at a time
 }
@@ -152,12 +160,18 @@ impl DurableObject for Room {
 
     async fn fetch(&self, mut req: Request) -> Result<Response> {
         let at = req.url()?;
-        // Video PK: connection details coming from the other room.
+        // Audio PK: who is speaking here, asked by the other room.
+        if at.path() == "/sids" {
+            let list: Vec<Value> = self.people(None).iter().filter(|(_, p)| p.live && !p.muted).take(2)
+                .map(|(_, p)| json!({ "id": format!("{}|{}", uuid_safe(&p.room), p.id), "sid": p.sid })).collect();
+            return Response::from_json(&list);
+        }
+        // Audio PK: connection details coming from the other room.
         if at.path() == "/rtc" {
             let (to, from) = (query(&at, "to").unwrap_or_default(), query(&at, "from").unwrap_or_default());
             let data: Value = serde_json::from_str(&req.text().await?).unwrap_or_default();
             for (ws, p) in self.people(None) {
-                if p.id == to || (to == "*" && p.cam) { ws.send_with_str(json!({ "t": "p2p", "from": from, "data": data }).to_string()).ok(); }
+                if p.id == to  { ws.send_with_str(json!({ "t": "p2p", "from": from, "data": data }).to_string()).ok(); }
             }
             return Response::ok("");
         }
@@ -326,6 +340,13 @@ impl Room {
         if let Ok(dir) = directory(&self.env) { dir.fetch_with_str(&format!("https://dir/internal/pkflag?room={}&until={until}", uuid_safe(&room))).await.ok(); }
     }
 
+    async fn peer_speakers(&self) -> Result<Vec<Value>> {
+        let now = Date::now().as_millis();
+        let Some(pk) = self.state.storage().get::<Pk>("pk").await?.filter(|p| !p.team && now < p.ends) else { return Ok(Vec::new()) };
+        let stub = self.env.durable_object("ROOM")?.id_from_name(&pk.peer)?.get_stub()?;
+        stub.fetch_with_str("https://room/sids").await?.json().await
+    }
+
     async fn pk_start(&self, peer: &str, ends: u64) -> Result<()> {
         let pk = Pk { peer: peer.into(), ends, team: peer.is_empty(), ..Default::default() };
         self.state.storage().put("pk", &pk).await?;
@@ -413,7 +434,7 @@ impl Room {
             if let Some(i) = p.seat {
                 seats[i] = json!({ "id": p.id, "crole": p.crole, "rank": p.rank, "muted": p.muted, "name": p.name, "uid": p.uid, "sid": if p.live { p.sid.clone() } else { None } });
             }
-            members.push(json!({ "cam": p.cam, "music": p.music, "host": clubs::power(&p.staff) >= 2, "crole": p.crole, "rank": p.rank, "id": p.id, "name": p.name, "uid": p.uid }));
+            members.push(json!({ "music": p.music, "host": clubs::power(&p.staff) >= 2, "crole": p.crole, "rank": p.rank, "id": p.id, "name": p.name, "uid": p.uid }));
         }
         let locks: Vec<usize> = self.state.storage().get("locks").await.ok().flatten().unwrap_or_default();
         self.send(json!({ "t": "state", "locks": locks, "seats": seats, "people": members, "count": people.len(), "room": info }), skip);
@@ -542,10 +563,28 @@ impl Room {
                     me.seat = None;
                     me.sid = None;
                     me.live = false;
-                    (me.cam, me.music) = (false, false);
+                    me.music = false;
                 }
                 ws.serialize_attachment(&me)?;
                 self.broadcast_state(None).await;
+            }
+            "peers" => return Ok(json!({ "list": self.peer_speakers().await? })),
+            "pull" if m["peer"].as_bool() == Some(true) => {
+                let sid = m["sid"].as_str().unwrap_or("");
+                if !self.peer_speakers().await?.iter().any(|x| x["sid"].as_str() == Some(sid)) { return Err(Error::RustError("Speaker not found".into())) }
+                let pull = match me.peer_pull.filter(|_| m["fresh"].as_bool() != Some(true)) {
+                    Some(p) => p,
+                    None => {
+                        let p = self.new_session().await?;
+                        let mut me = person(ws);
+                        me.peer_pull = Some(p.clone());
+                        ws.serialize_attachment(&me)?;
+                        p
+                    }
+                };
+                let body = json!({ "tracks": [{ "location": "remote", "sessionId": sid, "trackName": "mic" }] });
+                let data = self.sfu(&format!("/sessions/{pull}/tracks/new"), Method::Post, Some(body)).await?;
+                return Ok(json!({ "offer": data["sessionDescription"] }));
             }
             "pull" => {
                 let sid = m["sid"].as_str().unwrap_or("");
@@ -566,8 +605,13 @@ impl Room {
                 let data = self.sfu(&format!("/sessions/{pull}/tracks/new"), Method::Post, Some(body)).await?;
                 return Ok(json!({ "offer": data["sessionDescription"] }));
             }
+            // The listener moved back to phone to phone: the next pull gets a new session.
+            "unpull" => {
+                me.pull = None;
+                ws.serialize_attachment(&me)?;
+            }
             "answer" => {
-                if let Some(pull) = me.pull {
+                if let Some(pull) = if m["peer"].as_bool() == Some(true) { me.peer_pull } else { me.pull } {
                     let body = json!({ "sessionDescription": { "type": "answer", "sdp": m["sdp"] } });
                     self.sfu(&format!("/sessions/{pull}/renegotiate"), Method::Put, Some(body)).await?;
                 }
@@ -637,10 +681,10 @@ impl Room {
             "p2p" => {
                 let to = m["to"].as_str().unwrap_or("");
                 if m["data"].to_string().len() > 20000 { return Err(Error::RustError("Too large".into())) }
-                if to == "*peer" || to.contains('|') {
+                if to.contains('|') {
                     let now = Date::now().as_millis();
                     let Some(pk) = self.state.storage().get::<Pk>("pk").await?.filter(|p| !p.team && now < p.ends) else { return Ok(json!({})) };
-                    let (room, id) = to.split_once('|').unwrap_or((pk.peer.as_str(), "*"));
+                    let Some((room, id)) = to.split_once('|') else { return Ok(json!({})) };
                     if room != pk.peer { return Ok(json!({})) }
                     let mut init = RequestInit::new();
                     init.with_method(Method::Post).with_body(Some(m["data"].to_string().into()));
@@ -653,16 +697,58 @@ impl Room {
                     if p.id == to { other.send_with_str(json!({ "t": "p2p", "from": me.id, "data": m["data"] }).to_string()).ok(); }
                 }
             }
-            "cam" | "music" => {
+            "music" => {
                 let on = m["on"].as_bool() == Some(true);
-                let video = m["t"] == "cam";
-                if on && me.seat.is_none() { return Err(Error::RustError("Take a mic first".into())) }
-                let others = self.people(Some(&me.id));
-                if on && video && others.iter().filter(|(_, p)| p.cam).count() >= 4 { return Err(Error::RustError("4 videos are already live".into())) }
-                if on && !video && others.iter().any(|(_, p)| p.music) { return Err(Error::RustError("Music is already playing in this room".into())) }
-                if video { me.cam = on } else { me.music = on }
+                if on && self.people(Some(&me.id)).iter().any(|(_, p)| p.music) { return Err(Error::RustError("Music is already playing in this room".into())) }
+                me.music = on;
                 ws.serialize_attachment(&me)?;
                 self.broadcast_state(None).await;
+            }
+            "stage" => {
+                if clubs::power(&me.crole) == 0 { return Err(Error::RustError("Only the room Owner, Deputy Owner or an admin can start a Pulse round".into())) }
+                let now = Date::now().as_millis();
+                if self.state.storage().get::<Pulse>("pulse").await?.is_some_and(|p| now < p.ends) { return Err(Error::RustError("A round is already running".into())) }
+                self.state.storage().put("pulse", &Pulse { ends: now + 90_000, ..Default::default() }).await?;
+                self.send(json!({ "t": "stage", "left": 90_000 }), None);
+            }
+            "pulse" => {
+                let Some(uid) = me.uid.clone() else { return Ok(json!({})) };
+                let now = Date::now().as_millis();
+                let echo = self.state.storage().get::<Pk>("pk").await?.is_some_and(|p| now < p.ends && p.ends - now <= 45_000);
+                let mut pulse = self.state.storage().get::<Pulse>("pulse").await?.unwrap_or_default();
+                // Lock window of a round: 30 s to 15 s before the end.
+                let lock = pulse.ends > now && (15_000..=30_000).contains(&(pulse.ends - now));
+                if !lock && !echo { return Ok(json!({})) }
+                // An old round's taps do not carry into a later Echo-Duel.
+                if now > pulse.ends + 60_000 { pulse = Pulse { ends: now, done: true, ..Default::default() }; }
+                let entry = pulse.taps.entry(uid).or_insert((me.name.clone(), 0, 0));
+                if now < entry.2 + 800 { return Ok(json!({})) }
+                entry.1 += m["n"].as_u64().unwrap_or(0).min(15);
+                entry.2 = now;
+                if now >= pulse.told + 1_000 {
+                    pulse.told = now;
+                    let total: u64 = pulse.taps.values().map(|x| x.1).sum();
+                    self.send(json!({ "t": "pulse", "total": total, "top": pulse.top().map(|x| x.1.0.clone()) }), None);
+                }
+                self.state.storage().put("pulse", &pulse).await?;
+            }
+            // The winner is invited to a free mic. No Ruby moves.
+            "stageend" => {
+                let Some(mut pulse) = self.state.storage().get::<Pulse>("pulse").await? else { return Ok(json!({})) };
+                if pulse.done || Date::now().as_millis() + 16_000 < pulse.ends { return Ok(json!({})) }
+                pulse.done = true;
+                self.state.storage().put("pulse", &pulse).await?;
+                let Some((uid, best)) = pulse.top() else { return Ok(json!({})) };
+                self.send(json!({ "t": "stagewin", "name": best.0 }), None);
+                let limit = seat_limit(&self.room_info(&me.room, self.people(None).len()).await);
+                let locks: Vec<usize> = self.state.storage().get("locks").await?.unwrap_or_default();
+                let people = self.people(None);
+                let free = (0..limit).find(|i| *i != HOST_SEAT && !locks.contains(i) && !people.iter().any(|(_, p)| p.seat == Some(*i)));
+                if let Some(seat) = free {
+                    for (other, p) in &people {
+                        if p.uid.as_ref() == Some(uid) && p.seat.is_none() { other.send_with_str(json!({ "t": "micinvite", "seat": seat, "from": "Pulse round" }).to_string()).ok(); }
+                    }
+                }
             }
             "muted" => {
                 me.muted = m["on"].as_bool() == Some(true);
@@ -699,7 +785,7 @@ impl Room {
                     self.mic_done(&p).await;
                     let mut gone = person(&other);
                     (gone.seat, gone.sid, gone.live, gone.since) = (None, None, false, 0);
-                    (gone.cam, gone.music) = (false, false);
+                    gone.music = false;
                     other.serialize_attachment(&gone)?;
                     other.send_with_str(json!({ "t": "dropped" }).to_string()).ok();
                 }

@@ -23,7 +23,10 @@ import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { mediaDevices, MediaStream, RTCPeerConnection } from 'react-native-webrtc';
 import { LAYOUTS, LAYOUT_BASE } from './layouts';
 import { P2P_MAX, p2pHub } from './p2p';
-import { LiveButtons, useLive, VideoStage } from './live';
+import { dataMesh } from './mesh';
+import { Combo, PulseBar, PulseEvent } from './pulse';
+import { usePkVoice } from './pkvoice';
+import { LiveButtons, useLive } from './live';
 import { Entry, entryFor, EntryVideo } from './EntryVideo';
 import { Followed, LockSheet, RoomGate } from './RoomLock';
 const HOST_SEAT = 2; // same as src/lib.rs
@@ -410,10 +413,29 @@ function RoomScreen({ code, room, token, owner, onExit, onGo, onMin, update }: {
     if (l.ws?.readyState !== 1) return no(new Error('Room se connection toot gaya hai, dobara jur raha hai. Thori der mein try karein.'));
     const id = ++l.n; l.waiting[id] = [ok, no]; l.ws.send(JSON.stringify({ id, t, ...data }));
   });
-  const av = useLive({ net: live, call, people, myUid, pk, quiet: roomMuted });
+  const av = useLive({ net: live, call, people, myUid, quiet: roomMuted });
   const avNow = useRef(av);
   avNow.current = av;
+  const [pulse, setPulse] = useState<PulseEvent>({});
+  const [combo, setCombo] = useState<{ key: number; gift: number; to: string[] } | null>(null);
+  const peopleNow = useRef<Member[]>([]);
+  peopleNow.current = people;
+  const others = () => peopleNow.current.filter((p) => p.uid !== myUid).map((p) => p.id);
+  const gotFrame = (uid: string, photo: boolean) => { if (photo) imageChanged(uid); api(`/api/worn?u=${uid}`, token).then((w: Worn) => { keepFrames([uid], w); setWorn((old) => ({ ...old, [uid]: w[uid] || '' })); setFresh((n) => n + 1); }).catch(() => {}); };
+  const gotPeer = (from: string, m: any) => {
+    const p = peopleNow.current.find((x) => x.id === from); // name and rank come from the server's list, not the message
+    if (!p) return;
+    if (m.k === 'frame' && p.uid) return gotFrame(p.uid, !!m.photo);
+    if (m.k !== 'chat' || (room.id.length === 24 && !peopleNow.current.some((x) => x.crole))) return;
+    const mine = !!m.at && m.at === myUid;
+    const body = String(m.text).slice(0, 200);
+    add(mine ? `📣 ${p.name} ne aap ko message kiya` : p.name, p.uid, mine ? `\n${body}` : body, p.rank);
+    if (mine) setLines((old) => old.map((x, i) => (i === old.length - 1 ? { ...x, mine: true } : x)));
+  };
   const newPc = () => new RTCPeerConnection({ iceServers: live.current.ice, bundlePolicy: 'max-bundle' }) as any;
+  const pkv = usePkVoice({ net: live, call, newPc, pkUntil: pk && !pk.team ? pk.until : 0, small: people.length <= P2P_MAX, quiet: roomMuted });
+  const pkvNow = useRef(pkv);
+  pkvNow.current = pkv;
   const add = (name: string, uid: string | null, line: string, rank?: string) => {
     const key = ++live.current.key;
     setLines((old) => [...old.slice(-49), { key, name, uid, text: line, rank }]);
@@ -451,14 +473,35 @@ function RoomScreen({ code, room, token, owner, onExit, onGo, onMin, update }: {
     l.known = new Set(); l.heard = new Set(); l.waiting = {}; l.queue = Promise.resolve();
     const ws = new WebSocket(`${URL_.replace('https', 'wss')}/ws?room=${room.id}&token=${token}&code=${code}`);
     l.ws = ws;
-    const viaSfu = (sid: string) => { l.queue = l.queue.then(() => listen(sid)).catch(() => { l.heard.delete(sid); setTimeout(() => ws.readyState === 1 && call('state'), 2000); }); };
+    const viaSfu = (sid: string) => { l.sfu.add(sid); l.queue = l.queue.then(() => listen(sid)).catch(() => { l.heard.delete(sid); setTimeout(() => ws.readyState === 1 && call('state'), 2000); }); };
     l.p2p = p2pHub((to, data) => { call('p2p', { to, data }).catch(() => {}); }, () => l.ice || [], () => l.mic, () => l.sid, viaSfu);
+    l.mesh = dataMesh((to, data) => { call('p2p', { to, data }).catch(() => {}); }, () => l.ice || [], (from, msg) => gotPeer(from, msg));
+    l.sfu = new Set(); l.direct = true; l.ok = true; l.back = undefined;
+    // Back to phone to phone: connect silently first, then swap, so there is no gap.
+    const goBack = () => {
+      const talk = (l.seats as Seat[]).filter((x) => x?.sid && x.sid !== l.sid && x.id) as NonNullable<Seat>[];
+      talk.forEach((x) => l.p2p.listen(x.sid!, x.id!, true));
+      l.back = setTimeout(() => {
+        l.back = undefined;
+        l.queue = l.queue.then(async () => {
+          // Stay on the SFU if anything changed: a new speaker, too many mics, or a link that did not open.
+          const known = (l.seats as Seat[]).every((x) => !x?.sid || x.sid === l.sid || talk.some((t) => t.sid === x.sid));
+          if (!l.ok || !known || !talk.every((x) => l.p2p.connected(x.sid!))) return talk.forEach((x) => l.p2p.drop(x.sid!));
+          talk.forEach((x) => l.p2p.unhold(x.sid!));
+          l.inp?.close(); newInp(); l.sfu.clear(); l.direct = true;
+          await call('unpull');
+        }).catch(() => {});
+      }, 4500);
+    };
+    const newInp = () => {
+      l.inp = newPc(); l.tracks = {};
+      l.inp.addEventListener('track', (ev: any) => { l.tracks[ev.track.id] = l.pulling; ev.track._setVolume?.(BOOST); });
+    };
     const ping = setInterval(() => ws.readyState === 1 && ws.send('ping'), 30000);
     ws.onopen = async () => {
       l.down = false;
       l.tries = 0;
-      try { l.ice = [(await call('ice')).iceServers].flat(); l.inp = newPc(); l.tracks = {};
-        l.inp.addEventListener('track', (ev: any) => { l.tracks[ev.track.id] = l.pulling; ev.track._setVolume?.(BOOST); });
+      try { l.ice = [(await call('ice')).iceServers].flat(); newInp(); l.ice.push({ urls: ['stun:stun.l.google.com:19302'] });
         await call('state'); } catch (e) { fail(e); }
     };
     ws.onclose = () => {
@@ -488,10 +531,16 @@ function RoomScreen({ code, room, token, owner, onExit, onGo, onMin, update }: {
       if (m.t === 'pkask') return setAsk(m.from);
       if (m.t === 'score') return setScore(m.off ? null : { until: Date.now() + m.left, live: m.left > 0, points: m.points, names: m.names || {} });
       if (m.t === 'trophy') return setTrophy(m.total);
+      if (m.t === 'stage') return setPulse({ stage: Date.now() + m.left });
+      if (m.t === 'pulse') return setPulse((old) => ({ ...old, total: m.total, top: m.top }));
+      if (m.t === 'stagewin') return setPulse((old) => ({ ...old, win: m.name }));
       if (m.t === 'p2p' && m.data?.ch === 'live') return void avNow.current.signal(m.from, m.data).catch(() => {});
+      if (m.t === 'p2p' && m.data?.ch === 'mesh') return void l.mesh?.signal(m.from, m.data).catch(() => {});
+      // An offer from the other room (PK) belongs to the PK listener.
+      if (m.t === 'p2p' && m.data?.kind === 'offer' && String(m.from).includes('|')) return void pkvNow.current.offer(m.from, m.data)?.catch(() => {});
       if (m.t === 'p2p') return void l.p2p?.signal(m.from, m.data).catch(() => {});
       // The new picture number arrives on the socket, so nobody has to ask for the list.
-      if (m.t === 'frame') { if (m.photo) imageChanged(m.uid); return void api(`/api/worn?u=${m.uid}`, token).then((w: Worn) => { keepFrames([m.uid], w); setWorn((old) => ({ ...old, [m.uid]: w[m.uid] || '' })); setFresh((n) => n + 1); }).catch(() => {}); }
+      if (m.t === 'frame') return gotFrame(m.uid, !!m.photo);
       if (m.t === 'bag') return setBag({ name: m.name, amount: m.amount, until: Date.now() + (m.left ?? 44000) });
       if (m.t === 'banner') { setBanner(m); return void setTimeout(() => setBanner(null), 40000); }
       if (m.t === 'burst') { setBag(null); setBanner({ room: '', amount: '0', kind: 'burst' }); setTimeout(() => setBanner(null), 10000); return add('Lucky bag', null, `burst! ${m.got.length} people joined`); }
@@ -520,15 +569,32 @@ function RoomScreen({ code, room, token, owner, onExit, onGo, onMin, update }: {
       if (show.length) setJoins((old) => [...old, ...show].slice(-6));
       if (!l.inp) return;
       l.p2p.keep((m.seats as Seat[]).map((x) => x?.sid).filter(Boolean) as string[]);
+      // Phone to phone for up to 3 open mics in a small room; otherwise the SFU.
+      l.seats = m.seats;
+      const myId = (m.people as Member[]).find((p) => p.uid === read<Profile>('me', {}).uid)?.id;
+      if (myId) { if (m.people.length <= P2P_MAX) l.mesh.sync(myId, (m.people as Member[]).map((p) => p.id).filter((i) => i !== myId)); else l.mesh.close(); }
+      l.ok = m.people.length <= P2P_MAX && (m.seats as Seat[]).filter((x) => x?.sid && !x.muted).length <= 3;
+      if (!l.ok) {
+        clearTimeout(l.back); l.back = undefined; l.direct = false;
+        (l.sfu as Set<string>).forEach((sid) => { if (!l.p2p.sids().includes(sid)) l.p2p.drop(sid); }); // silent trial links
+        for (const sid of l.p2p.sids() as string[]) {
+          if (l.sfu.has(sid)) continue;
+          l.sfu.add(sid);
+          l.queue = l.queue.then(() => listen(sid)).then(() => { setTimeout(() => l.p2p.drop(sid), 400); }).catch(() => { l.sfu.delete(sid); });
+        }
+      } else if (!l.direct && !l.back) {
+        if (!l.sfu.size) l.direct = true;
+        else l.back = setTimeout(goBack, 4000);
+      }
       for (const seat of m.seats as Seat[]) {
         const sid = seat?.sid;
         if (!sid || sid === l.sid || l.heard.has(sid)) continue;
         l.heard.add(sid);
-        if (m.people.length <= P2P_MAX && seat!.id) l.p2p.listen(sid, seat!.id);
+        if (l.ok && l.direct && seat!.id) l.p2p.listen(sid, seat!.id);
         else viaSfu(sid);
       }
     };
-    return () => { clearInterval(ping); clearTimeout(again); ws.onclose = null; ws.close(); stop(); l.p2p?.close(); l.inp?.close(); l.inp = undefined; };
+    return () => { clearInterval(ping); clearTimeout(again); ws.onclose = null; ws.close(); stop(); clearTimeout(l.back); l.back = undefined; l.mesh?.close(); l.p2p?.close(); l.inp?.close(); l.inp = undefined; };
   }, [session]);
 
   const take = async (seat: number) => {
@@ -554,14 +620,27 @@ function RoomScreen({ code, room, token, owner, onExit, onGo, onMin, update }: {
     const track = live.current.mic?.getAudioTracks()[0];
     if (track) { track.enabled = !track.enabled; setMuted(!track.enabled); call('muted', { on: !track.enabled }).catch(() => {}); }
   };
-  const say = () => { if (text.trim()) call('chat', { text, at: atUser && text.startsWith(`@${atUser.name}`) ? atUser.uid : '' }).catch(fail); setText(''); setAtUser(null); };
+  const say = () => {
+    const at = atUser && text.startsWith(`@${atUser.name}`) ? atUser.uid : '';
+    const me = people.find((p) => p.uid === myUid);
+    const allowed = room.id.length !== 24 || people.some((p) => p.crole);
+    if (text.trim()) {
+      if (allowed && me && people.length <= P2P_MAX && live.current.mesh?.ready(others())) { live.current.mesh.send({ k: 'chat', text, at }); add(me.name, me.uid, text.slice(0, 200), me.rank); }
+      else call('chat', { text, at }).catch(fail);
+    }
+    setText(''); setAtUser(null);
+  };
   const saveRoom = async () => {
     await api('/api/rooms', token, 'POST', edit!);
     if (edit!.image) { imageChanged(room.id); frameBus.changed?.(); }
     setEdit(null); await call('state');
   };
 
-  useEffect(() => { frameBus.changed = (photo?: boolean) => { call('frame', { photo }).catch(() => {}); }; return () => { frameBus.changed = undefined; }; }, []);
+  useEffect(() => { frameBus.changed = (photo?: boolean) => {
+    const mesh = live.current.mesh;
+    if (peopleNow.current.length <= P2P_MAX && mesh?.ready(others())) { mesh.send({ k: 'frame', photo }); if (myUid) gotFrame(myUid, !!photo); }
+    else call('frame', { photo }).catch(() => {});
+  }; return () => { frameBus.changed = undefined; }; }, []);
   const loadBalance = () => call('balance').then((r) => setBalance(r.coins)).catch(() => {});
   useEffect(() => { if (gifts) loadBalance(); }, [gifts]);
   const teams = !!pk?.team && pk.until > Date.now();
@@ -604,7 +683,7 @@ function RoomScreen({ code, room, token, owner, onExit, onGo, onMin, update }: {
     ['👥', 'Members', BLUE, () => setMenu('members')], ['🚫', 'Kick', BLUE, later], ['⭐', 'Admins', BLUE, later], ['🛋️', 'Seat settings', BLUE, own(openEdit)],
     [roomMuted ? '🔇' : '🔊', roomMuted ? 'Unmute room' : 'Mute room', PINK, () => { setRoomMuted(!roomMuted); setMenu(''); }], ['🪄', 'Voice FX', PINK, later], ['🆚', 'Room PK', PINK, () => setMenu('pk')], ['✏️', 'Edit room', ORANGE, own(openEdit)],
     ['🔓', 'Room lock', ORANGE, () => { setMenu(''); if (info.id.length === 3) Alert.alert('Room lock', 'Official and CS rooms can never be locked.'); else setLocking(true); }], ['⏱️', 'Timer', ORANGE, () => (mod ? setMenu('timer') : Alert.alert('Timer', 'Only the room Owner, Deputy Owner or an admin can use the timer.'))], ['🎨', 'Background', ORANGE, own(openEdit)], ['🧮', 'Calculator', ORANGE, later],
-    ['🎁', 'Lucky packet', GREEN, () => setMenu('bag')], ['📣', 'Gather members', GREEN, later], ['🪑', 'Free seat', GREEN, later],
+    ['⚡', 'Pulse round', GREEN, () => { setMenu(''); call('stage').catch(fail); }], ['🎁', 'Lucky packet', GREEN, () => setMenu('bag')], ['📣', 'Gather members', GREEN, later], ['🪑', 'Free seat', GREEN, later],
   ];
   return (
     <View style={s.fill}>
@@ -627,7 +706,8 @@ function RoomScreen({ code, room, token, owner, onExit, onGo, onMin, update }: {
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', rowGap: 14, marginHorizontal: -6 }}>{seats.map((_, i) => seatView(i))}</View>
         {called && <Pressable style={s.button} onPress={() => { const c = called; setCalled(null); take(c.seat).catch(fail); }}><Text style={s.bold}>🎙 {called.from} invited you to mic {called.seat + 1}. Accept</Text></Pressable>}
         {pk && <PkBoard pk={pk} mod={mod} end={() => call('pkend').catch(() => {})} stop={() => call('pkstop').catch(fail)} />}
-        <VideoStage live={av} />
+        <PulseBar call={call} ev={pulse} pkUntil={pk?.until} />
+        {combo && <Combo key={combo.key} last={combo} call={call} done={() => { setCombo(null); setTimeout(loadBalance, 1500); }} />}
         {big && <Marquee key={big.key} text={big.text} />}
         {ask !== '' && !playing && <Pressable style={s.button} onPress={() => call('pkaccept').then(() => setAsk('')).catch(fail)}><Text style={s.bold}>⚔️ PK invite. Tap to accept</Text></Pressable>}
         <BagTop bag={bag} banner={banner} go={onGo} grab={() => call('grab').catch(fail)} />
@@ -669,7 +749,7 @@ function RoomScreen({ code, room, token, owner, onExit, onGo, onMin, update }: {
         {locking && <LockSheet close={() => setLocking(false)} save={(c) => api('/api/room/lock', token, 'POST', { id: room.id, code: c }).then((r: { locked: boolean }) => { setLocking(false); Alert.alert('Room lock', r.locked ? 'Room locked 🔒' : 'Room unlocked 🔓'); }).catch(fail)} />}
         <LiveButtons live={av} seated={seats.some((x) => x?.uid === myUid)} />
         {gifts && <Pressable style={[StyleSheet.absoluteFill, { zIndex: 20, elevation: 20 }]} onPress={() => { setGifts(false); setGiftOnly(false); setGiftTo(''); }} />}
-        {gifts && <View style={{ position: 'absolute', left: 0, right: 0, bottom: 0, zIndex: 21, elevation: 21 }}><GiftPanel balance={balance} key={giftTo} first={giftTo} people={people.filter((p) => p.uid !== myUid && (!giftOnly || p.uid === giftTo))} photo={(uid) => picture('avatar', uid)} close={() => { setGifts(false); setGiftOnly(false); setGiftTo(''); }} send={(gift, to) => { setGifts(false); setGiftOnly(false); setGiftTo(''); (async () => { for (const uid of to) await call('gift', { gift, to: uid, n: 1 }); })().then(loadBalance).catch(fail); }} /></View>}
+        {gifts && <View style={{ position: 'absolute', left: 0, right: 0, bottom: 0, zIndex: 21, elevation: 21 }}><GiftPanel balance={balance} key={giftTo} first={giftTo} people={people.filter((p) => p.uid !== myUid && (!giftOnly || p.uid === giftTo))} photo={(uid) => picture('avatar', uid)} close={() => { setGifts(false); setGiftOnly(false); setGiftTo(''); }} send={(gift, to) => { setGifts(false); setGiftOnly(false); setGiftTo(''); (async () => { for (const uid of to) await call('gift', { gift, to: uid, n: 1 }); })().then(() => { setCombo({ key: Date.now(), gift, to }); loadBalance(); }).catch(fail); }} /></View>}
         {typing && <MsgBox text={text} setText={setText} send={() => { say(); setTyping(false); }} close={() => setTyping(false)} />}
         <View style={s.bar}>
           <Pressable style={{ flex: 1, height: 42 }} onPress={() => setTyping(true)}><Image source={require('./assets/ui/send_msg.png')} style={{ width: '100%', height: '100%' }} resizeMode="contain" /></Pressable>
