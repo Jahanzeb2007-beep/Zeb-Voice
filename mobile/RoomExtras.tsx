@@ -64,7 +64,7 @@ export function Trophy({ total, top, size, load, photo }: { total: number; top: 
                 <Text style={{ ...white, width: 22, fontSize: 14, textAlign: 'center' }}>{['🥇', '🥈', '🥉'][i] || i + 1}</Text>
                 <Image source={photo(g.uid)} style={{ width: 34, height: 34, borderRadius: 17, borderWidth: 2, borderColor: ['#ffc93c', '#c9d1e0', '#d98a4e'][i] || 'transparent' }} />
                 <Text numberOfLines={1} style={{ ...white, flex: 1, fontSize: 13 }}>{g.name}</Text>
-                <Text style={{ ...white, fontSize: 13, color: '#5fe0ff' }}>💎 {short(g.points)}</Text>
+                <Text style={{ ...white, fontSize: 13, color: '#5fe0ff' }}>⭐ {short(g.points)}</Text>
               </View>
             ))}
           </ScrollView>
@@ -78,7 +78,7 @@ export function TimerPicker({ start }: { start: (mins: number) => void }) {
   const [mins, setMins] = useState(10);
   return (
     <View>
-      <Text style={{ color: '#c3b3dc', fontSize: 12, textAlign: 'center', marginBottom: 10 }}>Every user on a mic gets a small box that counts the gift points they receive (1000 coins = 20 points. Free gifts: Basic 10, Classic 100, Premium 1000). Counting stops when the timer ends.</Text>
+      <Text style={{ color: '#c3b3dc', fontSize: 12, textAlign: 'center', marginBottom: 10 }}>Every user on a mic gets a small box that counts the gift points they receive (1000 Ruby = 40 points. Free gifts: Basic 10, Classic 100, Premium 1000). Counting stops when the timer ends.</Text>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
         {Array.from({ length: 12 }, (_, i) => (i + 1) * 5).map((m) => (
           <View key={m} style={{ width: '25%', padding: 3 }}>

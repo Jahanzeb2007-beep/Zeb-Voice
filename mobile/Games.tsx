@@ -1,3 +1,4 @@
+import { Ruby } from './Ruby';
 import { useEffect, useRef, useState } from 'react';
 import { Animated, Easing, Modal, Pressable, ScrollView, Text, View } from 'react-native';
 
@@ -52,7 +53,7 @@ export function GameHub({ request }: { request: Call }) {
       } else angle.current += 720;
       Animated.timing(turn, { toValue: angle.current, duration: game === 'spin' ? 3600 : 1300, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start(() => {
         if (game !== 'spin') setCells(picture(game, r.multiplier));
-        setNote(r.win ? `×${r.multiplier}  You got ${r.win.toLocaleString()} coins` : 'No win this time');
+        setNote(r.win ? `×${r.multiplier}  You got ${r.win.toLocaleString()} Ruby` : 'No win this time');
         setInfo((i: any) => ({ ...i, coins: r.coins })); setBusy(false);
       });
     } catch (e: any) { setNote(e.message); setBusy(false); }
@@ -71,7 +72,7 @@ export function GameHub({ request }: { request: Call }) {
         <ScrollView contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', padding: 16, backgroundColor: 'rgba(8,2,20,0.94)' }}>
           <View style={[card, { gap: 14 }]}>
             <Text style={t(24, gold)}>{GAMES.find((g) => g[0] === game)?.[2]}</Text>
-            <Text style={t()}>🪙 {info?.coins?.toLocaleString()}</Text>
+            <Text style={t()}><Ruby /> {info?.coins?.toLocaleString()}</Text>
             {game === 'spin' ? (
               <View style={{ alignItems: 'center', transform: [{ perspective: 800 }, { rotateX: '18deg' }] }}>
                 <Text style={t(22, gold)}>▼</Text>
@@ -94,7 +95,7 @@ export function GameHub({ request }: { request: Call }) {
             </View>
             <Pressable disabled={busy} onPress={play} style={[card, { backgroundColor: '#1f9d6b', experimental_backgroundImage: 'linear-gradient(180deg,#3ddc97,#117a4f)', opacity: busy ? 0.5 : 1 }]}><Text style={t(20)}>PLAY</Text></Pressable>
             <Pressable onPress={() => setRules(!rules)}><Text style={t(14, gold)}>📜 Rules and odds</Text></Pressable>
-            {rules && <Text style={t(13)}>{`Week ${info.week} of 15. Long-run return: 95% of coins played.\n×1 returns your bet only.\n` + info.odds[game].map(([m, p]: number[]) => `×${m}: ${(p / 100).toFixed(2)}%`).join('\n')}</Text>}
+            {rules && <Text style={t(13)}>{`Week ${info.week} of 15. Long-run return: 95% of Ruby played.\n×1 returns your bet only.\n` + info.odds[game].map(([m, p]: number[]) => `×${m}: ${(p / 100).toFixed(2)}%`).join('\n')}</Text>}
             <Pressable disabled={busy} onPress={() => setGame('')}><Text style={t()}>Close</Text></Pressable>
           </View>
         </ScrollView>

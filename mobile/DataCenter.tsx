@@ -6,7 +6,7 @@ import { C } from './theme';
 type Seller = { uid: string; name: string; whatsapp: string; cnic: string; role: string };
 type Data = { owner?: boolean; wallet: number; role: string; coins: number; sellers: Seller[]; staff?: { uid: string; name: string; whatsapp: string; cnic: string; role: string }[]; log: { at: number; coins: number; name: string; sent: boolean }[] };
 
-const TITLES: Record<string, string> = { official: 'Official', official_seller: 'Official Coin Seller', seller: 'Coin Seller', agency: 'Agency', manager: 'Manager', bdadmin: 'BD Admin', host: 'Host', cs: 'CS' };
+const TITLES: Record<string, string> = { official: 'Official', official_seller: 'Official Ruby Seller', seller: 'Ruby Seller', agency: 'Agency', manager: 'Manager', bdadmin: 'BD Admin', host: 'Host', cs: 'CS' };
 const JOBS = ['agency', 'manager', 'bdadmin', 'host', 'cs'];
 const num = (n: number) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 const digits = (v: string) => v.replace(/\D/g, '');
@@ -75,11 +75,11 @@ export function DataCenter({ request }: { request: (path: string, method?: strin
       )}
 
       <View style={s.card}>
-        <Text style={s.gold}>Send coins</Text>
+        <Text style={s.gold}>Send Ruby</Text>
         <Field placeholder="User ID (UID)" value={to} onChangeText={setTo} />
-        <Field placeholder="Kitne coins" keyboardType="number-pad" value={amount} onChangeText={(v) => setAmount(digits(v))} />
-        {!!amount && <Text style={s.dim}>{num(cap(amount))} coins</Text>}
-        <Pressable disabled={busy} style={s.button} onPress={() => confirm(`${num(cap(amount))} coins\nID: ${to.trim()}\nSend?`, () => post('/api/data/send', { uid: to.trim(), coins: cap(amount) }, () => setAmount('')))}>
+        <Field placeholder="Kitne Ruby" keyboardType="number-pad" value={amount} onChangeText={(v) => setAmount(digits(v))} />
+        {!!amount && <Text style={s.dim}>{num(cap(amount))} Ruby</Text>}
+        <Pressable disabled={busy} style={s.button} onPress={() => confirm(`${num(cap(amount))} Ruby\nID: ${to.trim()}\nSend?`, () => post('/api/data/send', { uid: to.trim(), coins: cap(amount) }, () => setAmount('')))}>
           <Text style={s.text}>Send</Text>
         </Pressable>
       </View>
@@ -96,8 +96,8 @@ export function DataCenter({ request }: { request: (path: string, method?: strin
           <Field placeholder="Naam" autoCapitalize="words" value={form.name} onChangeText={(name) => setForm({ ...form, name })} />
           <Field placeholder="WhatsApp (92300...)" keyboardType="phone-pad" value={form.whatsapp} onChangeText={(whatsapp) => setForm({ ...form, whatsapp })} />
           {['cs', 'seller', 'official_seller'].includes(form.role) && <Field placeholder="CNIC (13 digits)" keyboardType="number-pad" value={form.cnic} onChangeText={(cnic) => setForm({ ...form, cnic })} />}
-          {form.role === 'seller' && <Field placeholder="Coins to give" keyboardType="number-pad" value={form.coins} onChangeText={(v) => setForm({ ...form, coins: digits(v) })} />}
-          {form.role === 'seller' && !!form.coins && <Text style={s.dim}>{num(Number(form.coins))} coins</Text>}
+          {form.role === 'seller' && <Field placeholder="Ruby to give" keyboardType="number-pad" value={form.coins} onChangeText={(v) => setForm({ ...form, coins: digits(v) })} />}
+          {form.role === 'seller' && !!form.coins && <Text style={s.dim}>{num(Number(form.coins))} Ruby</Text>}
           <Pressable disabled={busy} style={s.button} onPress={() => confirm(`Make ${form.name} ${TITLES[form.role]}?`, () => post(JOBS.includes(form.role) ? '/api/data/staff' : '/api/data/seller', { ...form, coins: form.role === 'seller' ? Number(form.coins) : 0 }, () => setForm({ ...form, uid: '', name: '', whatsapp: '', cnic: '', coins: '' })))}>
             <Text style={s.text}>Save</Text>
           </Pressable>

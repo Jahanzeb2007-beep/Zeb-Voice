@@ -1,3 +1,4 @@
+import { Ruby } from './Ruby';
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Animated, Easing, Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Pressable } from './Motion';
@@ -28,7 +29,7 @@ function Coins({ delay = 0, count = 4 }) {
   return (
     <Animated.View style={{ width: 62, height: 58, transform: [{ translateY: v.interpolate({ inputRange: [0, 1], outputRange: [3, -5] }) }] }}>
       {Array.from({ length: count }, (_, i) => <View key={i} style={[s.disc, { bottom: i * 8, left: 18 + (i % 2) * 3 }]} />)}
-      <Animated.View style={[s.coin, { transform: [{ scaleX: flip.interpolate({ inputRange: [0, 1], outputRange: [1, 0.25] }) }] }]}><Text style={s.coinText}>Z</Text></Animated.View>
+      <Animated.View style={[s.coin, { transform: [{ scaleX: flip.interpolate({ inputRange: [0, 1], outputRange: [1, 0.25] }) }] }]}><Ruby size={24} /></Animated.View>
     </Animated.View>
   );
 }
@@ -66,7 +67,7 @@ export function Recharge({ request, onBack }: { request: (path: string, method?:
   const sellers = data.sellers;
 
   const contact = async (seller: Seller) => {
-    const text = `Hello, I would like to buy coins.\nMy ID: ${data.uid}\nCoins: ${num(pack.coins + pack.bonus)}\nPrice: ${price(pack.usd)} ($${pack.usd})`;
+    const text = `Hello, I would like to buy Ruby.\nMy ID: ${data.uid}\nRuby: ${num(pack.coins + pack.bonus)}\nPrice: ${price(pack.usd)} ($${pack.usd})`;
     await Linking.openURL(`https://wa.me/${seller.whatsapp.replace(/\D/g, '')}?text=${encodeURIComponent(text)}`);
     const history = await request('/api/recharge/request', 'POST', { usd: pack.usd, seller: seller.name });
     setData({ ...data, history });
@@ -80,7 +81,7 @@ export function Recharge({ request, onBack }: { request: (path: string, method?:
           <Pressable key={n} style={[s.tab, view === n && s.tabOn]} onPress={() => setView(n)}><Text style={view === n ? s.dark : s.bold}>{n}</Text></Pressable>
         ))}
       </View>
-      <Text style={s.dim}>Balance: {num(data.coins)} coins</Text>
+      <Text style={s.dim}>Balance: {num(data.coins)} Ruby</Text>
       <ScrollView>
         {view === 'Recharge' ? (
           <View style={s.grid}>
@@ -101,8 +102,8 @@ export function Recharge({ request, onBack }: { request: (path: string, method?:
           </View>
         ) : view === 'Sellers' ? (
           <View>
-            <Text style={s.amount}>Coin Sellers</Text>
-            {sellers.length === 0 && <Text style={s.dim}>No coin sellers yet.</Text>}
+            <Text style={s.amount}>Ruby Sellers</Text>
+            {sellers.length === 0 && <Text style={s.dim}>No Ruby sellers yet.</Text>}
             {sellers.map((x) => (
               <Pressable key={x.whatsapp} style={s.row} onPress={() => contact(x).catch((e) => Alert.alert('Problem', e.message))}>
                 <Text style={[s.bold, { flex: 1 }]}>👤 {x.name} {x.official ? '✅ Official' : ''}</Text>
@@ -118,7 +119,7 @@ export function Recharge({ request, onBack }: { request: (path: string, method?:
             {data.history.length === 0 && <Text style={s.dim}>No requests yet.</Text>}
             {data.history.map((h) => (
               <View key={h.at} style={s.row}>
-                <Text style={[s.bold, { flex: 1 }]}>{num(h.coins)} coins{'\n'}<Text style={s.dim}>{h.seller} • {new Date(h.at).toLocaleDateString()}</Text></Text>
+                <Text style={[s.bold, { flex: 1 }]}>{num(h.coins)} Ruby{'\n'}<Text style={s.dim}>{h.seller} • {new Date(h.at).toLocaleDateString()}</Text></Text>
                 <Text style={s.bonus}>${h.usd}</Text>
               </View>
             ))}
@@ -128,7 +129,7 @@ export function Recharge({ request, onBack }: { request: (path: string, method?:
       {view === 'Recharge' && (
         <View style={s.footer}>
           <View style={{ flex: 1 }}>
-            <Text style={s.bold}><Text style={{ color: C.gold }}>{num(pack.coins + pack.bonus)}</Text> coins</Text>
+            <Text style={s.bold}><Text style={{ color: C.gold }}>{num(pack.coins + pack.bonus)}</Text> Ruby</Text>
             <Text style={s.dim}>{price(pack.usd)}</Text>
           </View>
           <Animated.View style={{ transform: [{ scale: pulse.interpolate({ inputRange: [0, 1], outputRange: [1, 1.07] }) }] }}>

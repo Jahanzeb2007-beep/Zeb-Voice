@@ -92,7 +92,7 @@ export function ProfileSetup({ me, photo, upload, save }: { me: Me; photo: { uri
       <DateField value={form.dob} onPick={(dob) => set({ dob })} />
       <CountryPicker value={form.country} onPick={(country) => set({ country })} />
       <View style={{ backgroundColor: '#6a1b9a', borderRadius: 20, padding: 14, gap: 8, borderWidth: 2, borderColor: '#ffd23f' }}>
-        <Text style={[s.bold, { textAlign: 'center', color: '#ffd23f' }]}>🎁 VIP1 free for 1 week + 30,000 coins</Text>
+        <Text style={[s.bold, { textAlign: 'center', color: '#ffd23f' }]}>🎁 VIP1 free for 1 week + 30,000 Ruby</Text>
         <TextInput style={s.input} placeholder="Invitation code (optional)" placeholderTextColor="#e1c8f0" autoCapitalize="characters" value={form.invite} onChangeText={(invite) => set({ invite })} />
       </View>
       <Pressable disabled={busy} style={[s.button, { backgroundColor: '#f2b33d' }]} onPress={done}><Text style={s.dark}>Continue</Text></Pressable>

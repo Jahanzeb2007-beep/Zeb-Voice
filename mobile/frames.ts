@@ -15,7 +15,7 @@ export const FRAMES: FrameItem[] = [
   { id: 'bdadmin', name: 'BD Admin', hole: 0.205, cx: 0.498, cy: 0.490, lock: 'Become a BD Admin', image: require('./assets/frames/bdadmin.webp') },
   { id: 'manager', name: 'Manager', hole: 0.204, cx: 0.498, cy: 0.493, lock: 'Become a Manager', image: require('./assets/frames/manager.webp') },
   { id: 'cs', name: 'CS', hole: 0.275, cx: 0.497, cy: 0.481, lock: 'Join the CS team', image: require('./assets/frames/cs.webp') },
-  { id: 'coinseller', name: 'Coin Seller', hole: 0.192, cx: 0.499, cy: 0.478, lock: 'Become a Coin Seller', image: require('./assets/frames/coinseller.webp') },
+  { id: 'coinseller', name: 'Ruby Seller', hole: 0.192, cx: 0.499, cy: 0.478, lock: 'Become a Ruby Seller', image: require('./assets/frames/coinseller.webp') },
   { id: 'official', name: 'Official', hole: 0.211, cx: 0.499, cy: 0.452, lock: 'Only for Zeb Voice Official', image: require('./assets/frames/official.webp') },
   { id: 'ownerframe', name: 'Owner', hole: 0.225, cx: 0.500, cy: 0.431, lock: 'Only for the App Owner', image: require('./assets/frames/ownerframe.webp') },
   { id: 'globalcs', name: 'Global CS', hole: 0.225, cx: 0.500, cy: 0.431, lock: 'Only for Global CS', image: require('./assets/frames/globalcs.webp') },

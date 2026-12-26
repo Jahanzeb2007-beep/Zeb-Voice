@@ -98,8 +98,6 @@ export default function App() {
   const [worn, setWorn] = useState('');
   useEffect(() => { if (token && me.uid && tab === 'Profile') api(`/api/worn?u=${me.uid}`, token).then((w: Worn) => { keepFrames([me.uid!], w); setWorn(w[me.uid!] || ''); }).catch(() => {}); }, [token, me.uid, tab === 'Profile']);
 
-  const [wallet, setWallet] = useState<number>();
-  useEffect(() => { if (token && tab === 'Profile') api('/api/store', token).then((r: { coins: number }) => setWallet(r.coins)).catch(() => {}); }, [token, tab === 'Profile']);
   const loaded = useRef(Date.now());
   const meAt = useRef(Date.now());
   const load = (force = false) => {
@@ -224,7 +222,7 @@ export default function App() {
               <Pressable key={n} style={s.center} onPress={soon}><Text style={s.bold}>0</Text><Text style={s.dim}>{n}</Text></Pressable>
             ))}
           </View>
-          <ProfilePanels open={setTab} coins={wallet} />
+          <ProfilePanels open={setTab} />
         </ScrollView>
       ) : tab === 'Edit' ? (
         <ScrollView keyboardShouldPersistTaps="handled">
@@ -243,7 +241,7 @@ export default function App() {
         <View style={{ flex: 1 }}>
                     {<FrameStore key={tab} mine={tab === 'Backpack'} photo={picture('avatar', me.uid || '')} request={(path, method, body) => api(path, token, method, body)} />}
         </View>
-      ) : tab === 'Coins' ? (
+      ) : tab === 'Ruby' ? (
         <Recharge request={(path, method, body) => api(path, token, method, body)} onBack={() => setTab('Profile')} />
       ) : tab === 'Settings' ? (
         <Settings logout={logout} request={(path, method, body) => api(path, token, method, body)} setPassword={(password) => api('/api/password', token, 'POST', { password })} />
@@ -446,7 +444,7 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
         const key = live.current.key;
         const value = gift.price * m.n;
         if (value >= 100000) {
-          setBig({ key, text: `🎁 ${m.name} sent ${gift.name} x${m.n} to ${m.to} · ${coins(value)} coins` });
+          setBig({ key, text: `🎁 ${m.name} sent ${gift.name} x${m.n} to ${m.to} · ${coins(value)} Ruby` });
           setTimeout(() => setBig((old) => (old?.key === key ? null : old)), 10000);
         }
         return spotOf(m.uid, (to) => setQueue((q) => [...q.slice(-11), { key, gift, to }]));

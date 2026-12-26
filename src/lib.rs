@@ -305,7 +305,7 @@ impl Room {
 
     async fn lease(&self, ws: &WebSocket, uid: &str, need: u64, want: u64) -> Result<()> {
         let mut res = directory(&self.env)?.fetch_with_str(&format!("https://dir/internal/gift?uid={uid}&price={need}&want={want}")).await?;
-        if res.status_code() != 200 { return Err(Error::RustError("Not enough coins".into())) }
+        if res.status_code() != 200 { return Err(Error::RustError("Not enough Ruby".into())) }
         let got = res.json::<Value>().await?["got"].as_u64().unwrap_or(0);
         let mut p = person(ws);
         p.purse = p.purse.saturating_add(got);
@@ -547,7 +547,7 @@ impl Room {
                 let Some((_, other)) = self.people(None).into_iter().find(|(_, p)| p.uid.as_deref() == Some(to)) else { return Err(Error::RustError("This person left the room".into())) };
                 if person(ws).purse < price { self.lease(ws, &uid, price, price.saturating_mul(20)).await?; }
                 let mut p = person(ws); // no await from here to the save, so two gifts cannot spend the same coins
-                let Some(left) = p.purse.checked_sub(price) else { return Err(Error::RustError("Not enough coins".into())) };
+                let Some(left) = p.purse.checked_sub(price) else { return Err(Error::RustError("Not enough Ruby".into())) };
                 p.purse = left;
                 ws.serialize_attachment(&p)?;
                 if let Some(mut pk) = self.state.storage().get::<Pk>("pk").await? {
@@ -570,11 +570,12 @@ impl Room {
                         if tell { self.pk_tell(&pk.peer, &uuid_safe(&me.room), "score", pk.mine).await?; }
                     }
                 }
+                self.pay(to, price / 25).await; // free gifts pay nothing
                 let mut res = directory(&self.env)?.fetch_with_str(&format!("https://dir/internal/gifted?uid={uid}&to={to}&room={}&amount={price}", uuid_safe(&me.room))).await?;
                 self.send(res.json::<Value>().await?, None);
                 // Points are for the timer and trophy only; they never move coins.
-                // 1000 coins = 20 points.
-                let points = if price > 0 { price / 50 } else { gifts::points(id).saturating_mul(n) };
+                // 1000 Ruby = 40 points, and the receiver gets 40 Ruby.
+                let points = if price > 0 { price / 25 } else { gifts::points(id).saturating_mul(n) };
                 if let Some(mut score) = self.state.storage().get::<Score>("score").await? {
                     if Date::now().as_millis() < score.ends {
                         let got = score.points.entry(to.to_string()).or_insert(0);
@@ -647,7 +648,7 @@ impl Room {
                 if self.state.storage().get::<Bag>("bag").await?.is_some() { return Err(Error::RustError("A bag is already open".into())) }
                 if person(ws).purse < amount { self.lease(ws, &uid, amount, amount).await?; }
                 let mut p = person(ws);
-                p.purse = p.purse.checked_sub(amount).ok_or_else(|| Error::RustError("Not enough coins".into()))?;
+                p.purse = p.purse.checked_sub(amount).ok_or_else(|| Error::RustError("Not enough Ruby".into()))?;
                 ws.serialize_attachment(&p)?;
                 self.state.storage().put("bag", &Bag { owner: uid, amount, at: Date::now().as_millis(), grabs: Vec::new(), room: uuid_safe(&me.room) }).await?;
                 self.state.storage().set_alarm(std::time::Duration::from_secs(44)).await?;
@@ -1080,7 +1081,7 @@ impl DurableObject for Directory {
             let num = |k: &str| query(&url, k).and_then(|p| p.parse::<u64>().ok()).unwrap_or(u64::MAX);
             let (coins, need) = (self.coins(&uid).await, num("price"));
             let got = coins.min(num("want").max(need));
-            if got < need { return fail("Not enough coins", 400) }
+            if got < need { return fail("Not enough Ruby", 400) }
             self.set_coins(&uid, coins - got).await?;
             return Response::from_json(&json!({ "got": got }));
         }
@@ -1322,7 +1323,7 @@ impl DurableObject for Directory {
             let multiplier = loop {
                 if let Some(m) = games::draw(&table, uuid::Uuid::new_v4().as_u128() as u32) { break m; }
             };
-            let Some(left) = self.coins(&uid).await.checked_sub(bet) else { return fail("Not enough coins", 400) };
+            let Some(left) = self.coins(&uid).await.checked_sub(bet) else { return fail("Not enough Ruby", 400) };
             let win = bet * multiplier;
             let coins = left.saturating_add(win).min(roles::ENDLESS);
             self.set_coins(&uid, coins).await?;
@@ -1534,7 +1535,7 @@ impl DurableObject for Directory {
             }
             let coins = self.coins(&uid).await;
             if coins < FAMILY_COST {
-                return fail("Not enough coins", 400);
+                return fail("Not enough Ruby", 400);
             }
             let id = uuid::Uuid::new_v4().to_string();
             let family = Family { id: id.clone(), name, notice: field("notice", 100), owner: uid.clone(), members: 1, tag: field("tag", 10), ..Default::default() };

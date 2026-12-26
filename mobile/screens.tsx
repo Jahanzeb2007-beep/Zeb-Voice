@@ -1,3 +1,4 @@
+import { Ruby } from './Ruby';
 import { Alert, ScrollView, StyleSheet, Text, View, ViewStyle } from 'react-native';
 import { Pressable, Reveal } from './Motion';
 import { C } from './theme';
@@ -16,10 +17,10 @@ const list = (items: string[], icon: string, sub: string, action: string) => ite
 ));
 const tiles = (items: string[], w: '48%' | '31%', shape: ViewStyle = {}) => (
   <View style={g.grid}>{items.map((i) => { const [icon, name] = i.split('|'); return (
-    <Tap key={i} style={[g.tile, { width: w }, shape]}><T z={34}>{icon}</T><T>{name}</T></Tap>); })}</View>
+    <Tap key={i} style={[g.tile, { width: w }, shape]}><T z={34}>{icon === 'ruby' ? <Ruby size={34} /> : icon}</T><T>{name}</T></Tap>); })}</View>
 );
 const hero = (icon: string, title: string, sub: string, color = C.green) => (
-  <View style={[g.hero, { backgroundColor: color }]}><T z={52}>{icon}</T><T z={20}>{title}</T><T>{sub}</T></View>
+  <View style={[g.hero, { backgroundColor: color }]}><T z={52}>{icon === 'ruby' ? <Ruby size={56} /> : icon}</T><T z={20}>{title}</T><T>{sub}</T></View>
 );
 const chips = (items: string[]) => <View style={g.grid}>{items.map((c) => <Tap key={c} style={g.chip}><T c={C.gold}>{c}</T></Tap>)}</View>;
 const stats = (items: string[]) => <View style={g.grid}>{items.map((n) => <Tap key={n} style={[g.tile, { width: '48%', borderLeftWidth: 4, borderColor: C.gold }]}><T z={26}>0</T><T c={C.dim}>{n}</T></Tap>)}</View>;
@@ -31,7 +32,7 @@ const PAGES: Record<string, () => React.ReactNode> = {
   Backpack: () => <>{chips(['Gifts', 'Frames', 'Entries'])}{tiles(['➕|Empty', '➕|Empty', '➕|Empty', '➕|Empty', '➕|Empty', '➕|Empty', '➕|Empty', '➕|Empty', '➕|Empty'], '31%', { borderStyle: 'dashed', borderWidth: 1, borderColor: C.dim })}</>,
   Level: () => <>{hero('🚀', 'Level 1', '0 / 100 XP')}<View style={g.track}><View style={g.fill} /></View>{list(['Level 5', 'Level 10', 'Level 20'], '🔒', 'Unlock a new badge', 'Locked')}</>,
   'Medal Wall': () => <>{hero('🎖️', '0 medals', 'Show your medals here', '#6b4e0f')}{tiles(['🏅|Speaker', '🎁|Gifter', '⭐|Star', '👑|King', '🔥|Active', '🤝|Friend'], '31%', { borderRadius: 60, aspectRatio: 1 })}</>,
-  Reward: () => <>{hero('🎁', 'Daily check-in', 'A new reward every day')}{tiles(['🪙|Day 1', '🪙|Day 2', '🪙|Day 3', '💎|Day 4', '🪙|Day 5', '🪙|Day 6'], '31%')}{list(['Join a room', 'Speak 10 minutes'], '✅', 'Task', 'Go')}</>,
+  Reward: () => <>{hero('🎁', 'Daily check-in', 'A new reward every day')}{tiles(['ruby|Day 1', 'ruby|Day 2', 'ruby|Day 3', 'ruby|Day 4', 'ruby|Day 5', 'ruby|Day 6'], '31%')}{list(['Join a room', 'Speak 10 minutes'], '✅', 'Task', 'Go')}</>,
   Couple: () => <><View style={g.podium}><Tap style={g.avatar}><T z={40}>👤</T></Tap><T z={36}>❤️</T><Tap style={g.avatar}><T z={40}>➕</T></Tap></View>{hero('💍', 'No partner yet', 'Invite someone to be your partner', '#7a1f45')}{chips(['Send request', 'Rings'])}</>,
   Settings: () => <>{['Account', 'Privacy', 'Notifications', 'Language', 'Blocked users', 'Help', 'About'].map((n) => <Tap key={n} style={g.setting}><T z={16}>{n}</T><T c={C.gold}>›</T></Tap>)}</>,
   Invite: () => <>{hero('💌', 'Invite friends', 'Share your code')}<Tap style={g.code}><T c={C.gold} z={30}>ZEB - - - -</T></Tap>{chips(['Copy code', 'WhatsApp', 'Share'])}</>,
@@ -41,7 +42,7 @@ const PAGES: Record<string, () => React.ReactNode> = {
   Explore: () => <>{chips(['Nearby', 'New', 'Music', 'Shayari', 'Cricket'])}{list(['Mehfil', 'Cricket Adda', 'Sur Sangeet', 'Gup Shup'], '🧭', 'Sample topic', 'Explore')}</>,
   Message: () => <>{list(['System', 'Family chat', 'Friend requests', 'Gift notices'], '💬', 'No new messages', 'Open')}</>,
   Search: () => <><Tap style={g.code}><T c={C.dim}>🔍 Enter a name or ID</T></Tap>{chips(['Users', 'Rooms', 'Families'])}</>,
-  Coins: () => <>{hero('🪙', '0 coins', 'Wallet', '#6b4e0f')}{tiles(['🪙|100', '🪙|500', '💰|1,000', '💰|5,000'], '48%')}</>,
+  Ruby: () => <>{hero('ruby', '0 Ruby', 'Wallet', '#6b4e0f')}{tiles(['ruby|100', 'ruby|500', 'ruby|1,000', 'ruby|5,000'], '48%')}</>,
   'VIP/SVIP': () => <>{hero('👑', 'VIP membership', 'Khaas faide', '#6b4e0f')}{chips(['VIP', 'SVIP'])}{list(['Gold name', 'Special entry', 'Profile frame'], '✨', 'VIP benefit', 'Get')}</>,
   Following: () => <>{hero('🤍', 'Following', 'Rooms of people you follow appear here')}</>,
   Events: () => <>{list(['Eid Mela', '14 August Jashan', 'PSL Night'], '📅', 'Sample event', 'Details')}</>,

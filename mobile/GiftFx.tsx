@@ -1,3 +1,4 @@
+import { Ruby } from './Ruby';
 import { useEffect, useRef, useState } from 'react';
 import { Animated, Dimensions, Easing, FlatList, Image, ImageSourcePropType, Pressable, StyleSheet, Text, View } from 'react-native';
 import { createAudioPlayer } from 'expo-audio';
@@ -76,7 +77,7 @@ export function GiftPanel({ first, people, photo, send, close, balance }: { firs
       </View>
       <View style={[s.row, { justifyContent: 'center' }]}>{pages.map((_, i) => <View key={i} style={[s.dot, i === page && { backgroundColor: '#2ee66b', width: 16 }]} />)}</View>
       <View style={[s.row, { justifyContent: 'space-between' }]}>
-        <View style={s.pill}><Text style={s.coin}>🪙 {balance === null ? '…' : coins(balance)}</Text></View>
+        <View style={s.pill}><Text style={s.coin}><Ruby /> {balance === null ? '…' : coins(balance)}</Text></View>
         <Pressable style={[s.top, !ready && { opacity: 0.4 }]} onPress={() => ready && send(gift!, to)}><Text style={s.text}>Top Up</Text></Pressable>
       </View>
     </Pressable>

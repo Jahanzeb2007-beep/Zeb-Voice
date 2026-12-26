@@ -97,7 +97,7 @@ export function FamilyScreen({ uid, request, cover, pick, onBack, needProfile, o
   };
   const create = async () => {
     if (!name.trim()) return Alert.alert('Family name', 'Enter a family name.');
-    if ((data?.coins ?? 0) < cost) return Alert.alert('Not enough coins', `You need ${cost} coins. You have ${data?.coins ?? 0}.`);
+    if ((data?.coins ?? 0) < cost) return Alert.alert('Not enough Ruby', `You need ${cost} Ruby. You have ${data?.coins ?? 0}.`);
     setBusy(true);
     try {
       await request('/api/families', 'POST', { name, notice, image, tag });
@@ -137,9 +137,9 @@ export function FamilyScreen({ uid, request, cover, pick, onBack, needProfile, o
           <TextInput style={[s.input, s.tall]} value={notice} onChangeText={setNotice} maxLength={100} multiline placeholder="Input an announcement for your family" placeholderTextColor={C.dim} />
           <Text style={s.count}>{notice.length}/100</Text>
         </View>
-        <Text style={s.balance}>Your coins: {data?.coins ?? 0}</Text>
+        <Text style={s.balance}>Your Ruby: {data?.coins ?? 0}</Text>
       </ScrollView>
-      <Pressable style={[s.action, busy && { opacity: 0.5 }]} disabled={busy} onPress={create}><Text style={s.actionText}>Create With {cost} Coins</Text></Pressable>
+      <Pressable style={[s.action, busy && { opacity: 0.5 }]} disabled={busy} onPress={create}><Text style={s.actionText}>Create With {cost} Ruby</Text></Pressable>
     </View>
   );
 

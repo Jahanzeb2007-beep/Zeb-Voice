@@ -1,3 +1,4 @@
+import { Ruby } from './Ruby';
 import { useEffect, useState } from 'react';
 import { Alert, FlatList, Image, ImageSourcePropType, StyleSheet, Text, View } from 'react-native';
 import { Pressable } from './Motion';
@@ -55,7 +56,7 @@ export function FrameStore({ mine, photo, request }: { mine: boolean; photo: Ima
 
   return (
     <View style={{ flex: 1 }}>
-      <Text style={s.gold}>🪙 {store.coins.toLocaleString()} coins</Text>
+      <Text style={s.gold}><Ruby /> {store.coins.toLocaleString()} Ruby</Text>
       <Pressable style={s.mute} onPress={() => setSound(!sound)}><Text style={s.text}>{sound ? '🔊' : '🔇'}</Text></Pressable>
       <View style={s.center}>{shown && <Avatar source={photo} size={96} frame={shown.id} />}</View>
       <FlatList
@@ -65,7 +66,7 @@ export function FrameStore({ mine, photo, request }: { mine: boolean; photo: Ima
           <Pressable style={[s.tile, shown?.id === item.id && s.chosen]} onPress={() => { setPick(item); const shut = !!(item.svip || item.lock) && !(item.id in store.owned); beep(shut ? 'locked' : 'select'); if (shut) locked(item); }}>
             <Animated source={item.image} style={s.art} autoplay={shown?.id === item.id} />
             <Text style={s.text}>{item.name}</Text>
-            <Text style={s.gold}>{item.id === store.worn ? '✓ In use' : item.id in store.owned ? 'Owned' : item.svip ? `🔒 SVIP ${item.svip} only` : item.lock ? '🔒 Info' : `🪙 ${item.week!.toLocaleString()}`}</Text>
+            <Text style={s.gold}>{item.id === store.worn ? '✓ In use' : item.id in store.owned ? 'Owned' : item.svip ? `🔒 SVIP ${item.svip} only` : item.lock ? '🔒 Info' : <><Ruby /> {item.week!.toLocaleString()}</>}</Text>
           </Pressable>
         )}
       />
@@ -81,7 +82,7 @@ export function FrameStore({ mine, photo, request }: { mine: boolean; photo: Ima
           )}
           <View style={s.row}>
             {owned && <Pressable disabled={busy} style={s.button} onPress={() => run('/api/store/use', { id: store.worn === shown.id ? '' : shown.id })}><Text style={s.text}>{store.worn === shown.id ? 'Utaarein' : 'Use'}</Text></Pressable>}
-            {!!shown.week && until !== 0 && <Pressable disabled={busy} style={s.button} onPress={() => run('/api/store/buy', { id: shown.id, plan })}><Text style={s.text}>Buy 🪙 {price?.toLocaleString()}</Text></Pressable>}
+            {!!shown.week && until !== 0 && <Pressable disabled={busy} style={s.button} onPress={() => run('/api/store/buy', { id: shown.id, plan })}><Text style={s.text}>Buy <Ruby /> {price?.toLocaleString()}</Text></Pressable>}
             {!!(shown.svip || shown.lock) && !owned && <Pressable style={s.button} onPress={() => locked(shown)}><Text style={s.text}>🔒 How to get it?</Text></Pressable>}
           </View>
         </View>

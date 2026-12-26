@@ -55,15 +55,15 @@ impl Directory {
     async fn send(&self, from: &str, to: &str, amount: u64) -> std::result::Result<(), &'static str> {
         let role = self.role(from).await;
         if role.is_empty() { return Err("Not allowed"); }
-        if amount == 0 { return Err("Enter the number of coins"); }
+        if amount == 0 { return Err("Enter the number of Ruby"); }
         // Only unlimited senders may add coins to their own account.
         let own = from == to;
         if own && !roles::endless(&role) { return Err("You cannot send to yourself"); }
         let amount = amount.min(roles::ENDLESS);
         let Some(user) = self.load::<Profile>(format!("user:{to}")).await else { return Err("No user has this ID") };
         let target = self.role(to).await;
-        if !own && !roles::can_send(&role, &target) { return Err("You cannot send coins to this account"); }
-        let left = self.stock(from).await.checked_sub(amount).ok_or("Not enough coins")?;
+        if !own && !roles::can_send(&role, &target) { return Err("You cannot send Ruby to this account"); }
+        let left = self.stock(from).await.checked_sub(amount).ok_or("Not enough Ruby")?;
         let keep = target == roles::SELLER;
         let new = if keep { self.stock(to).await } else { self.coins(to).await }.saturating_add(amount).min(roles::ENDLESS);
         let sender = self.load::<Profile>(format!("user:{from}")).await.map(|p| p.username).unwrap_or_default();
@@ -95,7 +95,7 @@ impl Directory {
     pub(crate) async fn data(&self, uid: &str, path: &str, body: &Value) -> Result<Response> {
         let role = self.role(uid).await;
         if role.is_empty() {
-            return fail("Only for the Official and coin sellers", 403);
+            return fail("Only for the Official and Ruby sellers", 403);
         }
         let field = |k: &str, n: usize| cut(body[k].as_str().unwrap_or(""), n);
         let mut target = field("uid", 24).to_lowercase();

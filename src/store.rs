@@ -39,7 +39,7 @@ pub fn buy(coins: u64, until: Option<u64>, id: &str, plan: &str, now: u64) -> Re
     if theme(id).is_some() && plan == "30" { return Err("Choose a plan") }
     let (price, days) = match plan { "7" => (week, 7), "30" => (MONTH_PRICE, 30), "life" => (life, 0), _ => return Err("Choose a plan") };
     if until == Some(0) { return Err("You already own it for life") }
-    let left = coins.checked_sub(price).ok_or("Not enough coins")?;
+    let left = coins.checked_sub(price).ok_or("Not enough Ruby")?;
     Ok((left, if days == 0 { 0 } else { until.unwrap_or(0).max(now) + days * DAY }))
 }
 
