@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Animated, Easing, Text, View, ViewStyle, StyleProp, Image } from 'react-native';
+import { Alert, Animated, Easing, Text, View, ViewStyle, StyleProp, Image } from 'react-native';
 import { Pressable } from './Motion';
 
 function useLoop(ms: number) {
@@ -29,13 +29,18 @@ export function Crown({ size = 30 }: { size?: number }) {
 }
 
 const CARDS: [string, string, [string, string, string]][] = [['Rank', '🏆', ['#8a4b0f', '#4a2408', '#1f0f04']], ['CP', '💞', ['#c2185b', '#6d0f3a', '#2a0618']], ['Family', '🛡️', ['#6a35c9', '#331470', '#150833']]];
+// Ranking buttons: just the whole trophy, no card or box around it.
+const later = () => Alert.alert('Coming soon', 'Update coming in the near future.');
+const PICTURES: [string, number][] = [['Rank', require('./assets/ui/trophy_rank.png')], ['CP', require('./assets/ui/rank_cp.png')], ['Family', require('./assets/ui/rank_family.png')]];
+
 export function TopCards({ open }: { open: (name: string) => void }) {
   return (
     <View style={{ flexDirection: 'row', gap: 8, marginVertical: 6 }}>
-      {CARDS.map(([name, icon, colors]) => (
-        <Luxe key={name} colors={colors} style={{ flex: 1, height: 100 }} onPress={() => open(name)}>
-          <Crown size={18} />{name === 'Rank' ? <Image source={require('./assets/ui/trophy_rank.png')} style={{ width: 40, height: 40 }} /> : <Text style={{ fontSize: 30 }}>{icon}</Text>}<Text style={{ color: '#ffe9ad', fontWeight: '800', fontSize: 16 }}>{name}</Text>
-        </Luxe>
+      {PICTURES.map(([name, picture]) => (
+        <Pressable key={name} onPress={() => (name === 'Rank' ? open(name) : later())} style={{ flex: 1, height: 112, alignItems: 'center' }}>
+          <Image source={picture} resizeMode="contain" style={{ width: '100%', height: name === 'Rank' ? 94 : 112 }} />
+          {name === 'Rank' && <Text style={{ color: '#ffe9ad', fontWeight: '800', fontSize: 14 }}>Rank</Text>}
+        </Pressable>
       ))}
     </View>
   );
