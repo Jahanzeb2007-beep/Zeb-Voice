@@ -11,6 +11,8 @@ import { GameHub } from './Games';
 import { InviteCard } from './Invite';
 import { CountryPicker, Gender, ProfileSetup, Splash, Welcome } from './Auth';
 import { Name } from './Name';
+import { EmojiPanel, MicEmoji } from './Emoji';
+import { isLion, LionDp } from './Lion';
 import { GiftFx, GiftPanel, Spot } from './GiftFx';
 import { MsgBox } from './MsgBox';
 import { Gift, GIFTS , coins } from './gifts';
@@ -255,7 +257,7 @@ export default function App() {
       ) : tab === 'Settings' ? (
         <Settings logout={logout} request={(path, method, body) => api(path, token, method, body)} setPassword={(password) => api('/api/password', token, 'POST', { password })} />
       ) : tab === 'Data Center' ? (
-        <DataCenter request={(path, method, body) => api(path, token, method, body)} />
+        read<Profile>('me', {}).rank?.startsWith('lion') ? <Text style={{ color: '#fff', textAlign: 'center', padding: 40 }}>Not working</Text> : <DataCenter request={(path, method, body) => api(path, token, method, body)} />
       ) : tab === 'Reward' ? (
         <Tasks request={(path, method, body) => api(path, token, method, body)} />
       ) : tab === 'Explore' ? (
@@ -340,6 +342,7 @@ function RoomScreen({ code, room, token, owner, onExit, onGo, onMin, update }: {
   }, []);
   const [talking, setTalking] = useState('');
   const [emoji, setEmoji] = useState(false);
+  const [micFx, setMicFx] = useState<Record<string, { id: number; n: number }>>({});
   const [gifts, setGifts] = useState(false);
   const [who, setWho] = useState('');
   const [pick, setPick] = useState<number | null>(null);
@@ -544,6 +547,11 @@ function RoomScreen({ code, room, token, owner, onExit, onGo, onMin, update }: {
       if (m.t === 'bag') return setBag({ name: m.name, amount: m.amount, until: Date.now() + (m.left ?? 44000) });
       if (m.t === 'banner') { setBanner(m); return void setTimeout(() => setBanner(null), 40000); }
       if (m.t === 'burst') { setBag(null); setBanner({ room: '', amount: '0', kind: 'burst' }); setTimeout(() => setBanner(null), 10000); return add('Lucky bag', null, `burst! ${m.got.length} people joined`); }
+      if (m.t === 'emoji') {
+        const n = Date.now() + Math.random();
+        setMicFx((all) => ({ ...all, [m.uid]: { id: m.emoji, n } }));
+        return void setTimeout(() => setMicFx((all) => { if (all[m.uid]?.n !== n) return all; const { [m.uid]: _, ...rest } = all; return rest; }), 2000);
+      }
       if (m.t === 'gift') {
         const gift = GIFTS[m.gift];
         if (!gift) return;
@@ -657,8 +665,9 @@ function RoomScreen({ code, room, token, owner, onExit, onGo, onMin, update }: {
     const chairH = chairW * (isHost ? 286 / 272 : 288 / 252);
     const dp = Math.round(chairW * 0.44);
     const speaking = !!seat?.sid && !seat.muted && talking.split(',').includes(seat.sid);
-    const photo = seat?.uid ? (worn[seat.uid] ? <Avatar source={picture('avatar', seat.uid)} size={dp - 4} frame={worn[seat.uid]} />
+    const photo = seat?.uid ? (isLion(seat.rank) ? <LionDp source={picture('avatar', seat.uid)} size={dp - 4} /> : worn[seat.uid] ? <Avatar source={picture('avatar', seat.uid)} size={dp - 4} frame={worn[seat.uid]} />
       : <Image style={{ width: dp, height: dp, borderRadius: dp / 2 }} source={picture('avatar', seat.uid)} />) : null;
+    const fx = seat?.uid ? micFx[seat.uid] : undefined;
     return (
       <Pressable key={i} style={[{ width: '20%', alignItems: 'center' }, teams && { borderRadius: 14, backgroundColor: i < 5 ? 'rgba(229,57,80,0.45)' : 'rgba(30,136,229,0.45)' }]} onPress={() => live.current.seat === i && myUid ? openPop(myUid) : seat?.uid ? openPop(seat.uid) : setPick(i)}>
         <View ref={(v) => { seatRefs.current[i] = v; }} collapsable={false} style={{ width: chairW, height: chairH }}>
@@ -668,6 +677,7 @@ function RoomScreen({ code, room, token, owner, onExit, onGo, onMin, update }: {
           </View>}
           {!seat && locks.includes(i) && <Text style={[s.heart, { position: 'absolute', alignSelf: 'center', top: chairH * 0.3 }]}>🔒</Text>}
           {seat && (speaking || seat.muted) && <View style={{ position: 'absolute', right: 0, bottom: 4, width: 22, height: 22, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: seat.muted ? '#d92d4b' : '#12b866' }}><Text style={{ fontSize: 12 }}>{seat.muted ? '🔇' : '🎙'}</Text></View>}
+          {fx && <View pointerEvents="none" style={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, alignItems: 'center', justifyContent: 'center' }}><MicEmoji key={fx.n} id={fx.id} size={chairW * 1.08} /></View>}
         </View>
         <Name rank={seat?.rank} style={s.seatName} lines={1}>{seat?.name || (isHost ? 'Host' : `No. ${i + 1}`)}</Name>
         {score && seat?.uid && <ScoreBox points={score.points[seat.uid] || 0} />}
@@ -726,7 +736,7 @@ function RoomScreen({ code, room, token, owner, onExit, onGo, onMin, update }: {
         {joins[0] && !video && <Entrance key={joins[0].id} who={joins[0]} photo={joins[0].uid ? picture('avatar', joins[0].uid) : undefined} done={() => { setVideo(entryFor(joins[0].rank)); setJoins((old) => old.slice(1)); }} />}
         {video && <EntryVideo key={video} kind={video} done={() => setVideo(null)} />}
         {winners && <Winners list={winners} photo={(uid) => picture('avatar', uid)} close={() => setWinners(null)} />}
-        {emoji && <View style={s.panel}><Text style={s.active}>Emojis</Text><Text style={s.dim}>Coming soon</Text></View>}
+        {emoji && <EmojiPanel pick={(id) => { setEmoji(false); call('emoji', { emoji: id }).catch(fail); }} />}
         {pop && (
           <Pressable style={[StyleSheet.absoluteFill, { zIndex: 25, elevation: 25 }]} onPress={() => setPop(null)}>
             <View style={{ position: 'absolute', top: pop.y + 45, left: Math.max(8, Math.min(size.width - 188, pop.x - 90)), width: 180, backgroundColor: '#0d0a26', borderRadius: 16, padding: 6 }}>
@@ -753,7 +763,7 @@ function RoomScreen({ code, room, token, owner, onExit, onGo, onMin, update }: {
         {typing && <MsgBox text={text} setText={setText} send={() => { say(); setTyping(false); }} close={() => setTyping(false)} />}
         <View style={s.bar}>
           <Pressable style={{ flex: 1, height: 42 }} onPress={() => setTyping(true)}><Image source={require('./assets/ui/send_msg.png')} style={{ width: '100%', height: '100%' }} resizeMode="contain" /></Pressable>
-          {([['emoji', () => setEmoji(!emoji)], ['mic', mute], ['game', () => setPlaying(true)], ['gift', () => { setGiftOnly(false); setGiftTo(''); setGifts(!gifts); }]] as const).map(([name, press]) => (
+          {([['emoji', () => (live.current.seat == null ? Alert.alert('Emoji', 'Emoji ke liye pehle mic par aayein') : setEmoji(!emoji))], ['mic', mute], ['game', () => setPlaying(true)], ['gift', () => { setGiftOnly(false); setGiftTo(''); setGifts(!gifts); }]] as const).map(([name, press]) => (
             <Pressable key={name} style={({ pressed }) => [s.pic, pressed && { transform: [{ scale: 0.88 }] }]} onPress={press}>
               <Image style={s.pic} source={ICONS[name]} />
               {name === 'mic' && muted && <Text style={s.off}>🚫</Text>}

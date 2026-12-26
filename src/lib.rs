@@ -616,6 +616,11 @@ impl Room {
                     self.sfu(&format!("/sessions/{pull}/renegotiate"), Method::Put, Some(body)).await?;
                 }
             }
+            "emoji" => {
+                let id = m["emoji"].as_u64().unwrap_or(u64::MAX);
+                if me.seat.is_none() || id >= 96 { return Err(Error::RustError("Emoji ke liye mic par aana zaroori hai".into())) }
+                self.send(json!({ "t": "emoji", "emoji": id, "uid": me.uid }), None);
+            }
             "gift" => {
                 let id = m["gift"].as_u64().unwrap_or(u64::MAX);
                 let Some(uid) = me.uid.clone() else { return Err(Error::RustError("Sign in to send gifts".into())) };
@@ -649,8 +654,9 @@ impl Room {
                         if tell { self.pk_tell(&pk.peer, &uuid_safe(&me.room), "score", pk.mine).await?; }
                     }
                 }
-                self.pay(to, price / 25).await; // free gifts pay nothing
-                let mut res = directory(&self.env)?.fetch_with_str(&format!("https://dir/internal/gifted?uid={uid}&to={to}&room={}&amount={price}", uuid_safe(&me.room))).await?;
+                let lion = me.rank.starts_with("lion"); // unlimited coins never become anyone's earnings
+                if !lion { self.pay(to, price / 25).await; } // free gifts pay nothing
+                let mut res = directory(&self.env)?.fetch_with_str(&format!("https://dir/internal/gifted?uid={uid}&to={to}&room={}&amount={}", uuid_safe(&me.room), if lion { 0 } else { price })).await?;
                 self.send(res.json::<Value>().await?, None);
                 // Points are for the timer and trophy only; they never move coins.
                 // 1000 Ruby = 40 points, and the receiver gets 40 Ruby.
@@ -1030,13 +1036,20 @@ impl Directory {
         self.write(format!("imgv:{id}"), &Date::now().as_millis()).await
     }
 
+    // The special account. Its e-mail only ever comes from a verified Google sign-in.
+    pub(crate) async fn lion(&self, uid: &str) -> bool {
+        self.load::<String>(format!("email:{uid}")).await.is_some_and(|e| e.eq_ignore_ascii_case("hanzlarajpoot@gmail.com"))
+    }
+
     async fn coins(&self, uid: &str) -> u64 {
+        if self.lion(uid).await { return 999_999_999_999; }
         let have: u64 = self.load(format!("coins2:{uid}")).await.unwrap_or(START_COINS);
         if roles::endless(&self.role(uid).await) && self.load::<bool>(format!("seeded:{uid}")).await != Some(true) { return have.max(STAFF_SEED); }
         have
     }
 
     async fn set_coins(&self, uid: &str, left: u64) -> Result<()> {
+        if self.lion(uid).await { return Ok(()); }
         if roles::endless(&self.role(uid).await) { self.write(format!("seeded:{uid}"), &true).await?; }
         self.write(format!("coins2:{uid}"), &left).await
     }
@@ -1214,6 +1227,7 @@ impl Directory {
     }
 
     async fn rank(&self, uid: &str) -> &'static str {
+        if self.lion(uid).await { return if self.load::<bool>(format!("verified:{uid}")).await == Some(true) { "lion:v" } else { "lion" }; }
         let base = self.base_rank(uid).await;
         if self.load::<bool>(format!("verified:{uid}")).await != Some(true) { return base; }
         match base { "" => "verified", "vip" => "vip:v", "svip" => "svip:v", other => other }

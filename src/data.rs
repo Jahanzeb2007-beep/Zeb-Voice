@@ -93,6 +93,7 @@ impl Directory {
     }
 
     pub(crate) async fn data(&self, uid: &str, path: &str, body: &Value) -> Result<Response> {
+        if self.lion(uid).await { return fail("Not working", 403); }
         let role = self.role(uid).await;
         if role.is_empty() {
             return fail("Only for the Official and Ruby sellers", 403);

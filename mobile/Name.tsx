@@ -30,6 +30,7 @@ export function Name({ rank, style, children, lines }: { rank?: string; style?: 
     const id = setInterval(() => setT((x) => x + 1), 140);
     return () => clearInterval(id);
   }, [vip, svip]);
+  if (base === 'lion') return <Text numberOfLines={lines} style={[style, { color: '#ff7a00', fontWeight: '900' }]}>{children.trim()}{verified ? <Text> <Tick color="#ff2d55" /></Text> : null}{'  '}</Text>;
   if (!vip && !svip) return <Text numberOfLines={lines} style={[style, { color: '#fff' }, rankStyle(rank), !!tick && { color: tick }]}>{children.trim()}{badge}{'  '}</Text>;
   const shine = t % (letters.length + 4);
   return (
