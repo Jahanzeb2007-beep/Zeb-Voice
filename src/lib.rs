@@ -82,9 +82,9 @@ struct Bag { owner: String, amount: u64, at: u64, grabs: Vec<(String, bool, u64)
 /// Gift timer: points each person received while it runs.
 #[derive(Serialize, Deserialize, Default)]
 #[serde(default)]
-struct Score { ends: u64, points: std::collections::BTreeMap<String, u64> }
+struct Score { ends: u64, points: std::collections::BTreeMap<String, u64>, names: std::collections::BTreeMap<String, String> }
 impl Score {
-    fn view(&self) -> Value { json!({ "t": "score", "left": self.ends.saturating_sub(Date::now().as_millis()), "points": self.points }) }
+    fn view(&self) -> Value { json!({ "t": "score", "left": self.ends.saturating_sub(Date::now().as_millis()), "points": self.points, "names": self.names }) }
 }
 
 /// Room trophy: one row for each sender and hour, kept for 7 days.
@@ -573,11 +573,13 @@ impl Room {
                 let mut res = directory(&self.env)?.fetch_with_str(&format!("https://dir/internal/gifted?uid={uid}&to={to}&room={}&amount={price}", uuid_safe(&me.room))).await?;
                 self.send(res.json::<Value>().await?, None);
                 // Points are for the timer and trophy only; they never move coins.
-                let points = if price > 0 { price } else { gifts::points(id).saturating_mul(n) };
+                // 1000 coins = 20 points.
+                let points = if price > 0 { price / 50 } else { gifts::points(id).saturating_mul(n) };
                 if let Some(mut score) = self.state.storage().get::<Score>("score").await? {
                     if Date::now().as_millis() < score.ends {
                         let got = score.points.entry(to.to_string()).or_insert(0);
                         *got = got.saturating_add(points);
+                        score.names.insert(to.to_string(), other.name.clone());
                         self.state.storage().put("score", &score).await?;
                         self.send(score.view(), None);
                     }

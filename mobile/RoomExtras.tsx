@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { Animated, Image, Modal, ScrollView, Text, View } from 'react-native';
+import { Animated, Dimensions, Easing, Image, Modal, ScrollView, Text, View } from 'react-native';
 import { Pressable } from './Motion';
 import { Name } from './Name';
 
 export type Join = { id: string; name: string; uid: string | null; rank?: string };
-export type Score = { until: number; points: Record<string, number> };
+export type Score = { until: number; live: boolean; points: Record<string, number>; names: Record<string, string> };
+export type Winner = { uid: string; name: string; rank?: string; points: number };
 type Row = { uid: string; name: string; points: number };
 type Board = { day: Row[]; week: Row[]; dayTotal: number; weekTotal: number };
 type Item = { icon: string; label: string; press: () => void };
@@ -77,7 +78,7 @@ export function TimerPicker({ start }: { start: (mins: number) => void }) {
   const [mins, setMins] = useState(10);
   return (
     <View>
-      <Text style={{ color: '#c3b3dc', fontSize: 12, textAlign: 'center', marginBottom: 10 }}>Every user on a mic gets a small box that counts the gift points they receive. Counting stops when the timer ends.</Text>
+      <Text style={{ color: '#c3b3dc', fontSize: 12, textAlign: 'center', marginBottom: 10 }}>Every user on a mic gets a small box that counts the gift points they receive (1000 coins = 20 points. Free gifts: Basic 10, Classic 100, Premium 1000). Counting stops when the timer ends.</Text>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
         {Array.from({ length: 12 }, (_, i) => (i + 1) * 5).map((m) => (
           <View key={m} style={{ width: '25%', padding: 3 }}>
@@ -123,6 +124,65 @@ export function MicMenu({ items, close }: { items: Item[]; close: () => void }) 
           ))}
         </ScrollView>
       </Pressable>
+    </Modal>
+  );
+}
+
+// Shown when the gift timer ends: a 3D crest for No.1 and everybody else under it.
+export function Winners({ list, photo, close }: { list: Winner[]; photo: (uid: string) => { uri: string }; close: () => void }) {
+  const pop = useRef(new Animated.Value(0)).current;
+  const sway = useRef(new Animated.Value(0)).current;
+  const spin = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    Animated.spring(pop, { toValue: 1, friction: 5, useNativeDriver: true }).start();
+    const loops = [
+      Animated.loop(Animated.sequence([1, 0].map((toValue) => Animated.timing(sway, { toValue, duration: 1600, useNativeDriver: true })))),
+      Animated.loop(Animated.timing(spin, { toValue: 1, duration: 14000, easing: Easing.linear, useNativeDriver: true })),
+    ];
+    loops.forEach((a) => a.start());
+    return () => loops.forEach((a) => a.stop());
+  }, []);
+  const [first, ...rest] = list;
+  const W = Math.min(320, Dimensions.get('window').width - 24);
+  const k = W / 720;
+  const shadow = { textShadowColor: '#00301b', textShadowRadius: 6 };
+  return (
+    <Modal transparent animationType="fade" onRequestClose={close}>
+      <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: 'rgba(0,8,10,0.8)' }}>
+        <View style={{ width: W, height: 500 * k }}>
+          <Animated.View style={{ position: 'absolute', left: W / 2 - 150, top: 258 * k - 150, width: 300, height: 300, transform: [{ rotate: spin.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '360deg'] }) }] }}>
+            {Array.from({ length: 8 }, (_, i) => <View key={i} style={{ position: 'absolute', left: 143, top: 0, width: 14, height: 300, borderRadius: 7, backgroundColor: 'rgba(93,255,170,0.09)', transform: [{ rotate: `${i * 22.5}deg` }] }} />)}
+          </Animated.View>
+          <Animated.View style={{ width: W, height: 500 * k, transform: [{ perspective: 700 }, { scale: pop }, { rotateY: sway.interpolate({ inputRange: [0, 1], outputRange: ['-14deg', '14deg'] }) }] }}>
+            <Image source={require('./assets/ui/winner.png')} style={{ position: 'absolute', width: W, height: 500 * k }} />
+            <Image source={photo(first.uid)} style={{ position: 'absolute', left: 256 * k, top: 154 * k, width: 208 * k, height: 208 * k, borderRadius: 104 * k, backgroundColor: '#0b2a1c' }} />
+            {/* The name plate stays above the photo */}
+            <View style={{ position: 'absolute', left: 0, top: 0, width: W, height: 500 * k, overflow: 'hidden' }} pointerEvents="none">
+              <View style={{ position: 'absolute', left: 242 * k, top: 362 * k, width: 236 * k, height: 78 * k, overflow: 'hidden' }}>
+                <Image source={require('./assets/ui/winner.png')} style={{ position: 'absolute', left: -242 * k, top: -362 * k, width: W, height: 500 * k }} />
+              </View>
+            </View>
+          </Animated.View>
+        </View>
+        <View style={{ width: W, alignItems: 'center', paddingVertical: 10, gap: 4, borderRadius: 20, borderWidth: 1, borderColor: '#5dffaa', borderBottomWidth: 6, backgroundColor: '#07382a', experimental_backgroundImage: 'linear-gradient(180deg, #0f7a50 0%, #07382a 55%, #041c18 100%)' }}>
+          <Name rank={first.rank} style={{ ...white, ...shadow, fontSize: 16 }} lines={1}>{first.name}</Name>
+          <Text style={{ ...white, ...shadow, fontSize: 18, color: '#ffe259' }}>🎁 {short(first.points)}</Text>
+          <ScrollView style={{ alignSelf: 'stretch', maxHeight: 190, paddingHorizontal: 10 }}>
+            {rest.map((g, i) => (
+              <View key={g.uid} style={{ flexDirection: 'row', alignItems: 'center', gap: 9, padding: 6, marginTop: 5, borderRadius: 14, backgroundColor: 'rgba(93,255,170,0.13)', borderWidth: 1, borderColor: i < 2 ? '#5dffaa' : 'transparent', borderBottomWidth: 3 }}>
+                <Text style={{ ...white, width: 34, fontSize: 12, textAlign: 'center', color: '#8dffc4' }}>NO.{i + 2}</Text>
+                <Image source={photo(g.uid)} style={{ width: 30, height: 30, borderRadius: 15 }} />
+                <Text numberOfLines={1} style={{ ...white, flex: 1, fontSize: 13 }}>{g.name}</Text>
+                <Text style={{ ...white, fontSize: 13, color: '#ffe259' }}>🎁 {short(g.points)}</Text>
+              </View>
+            ))}
+          </ScrollView>
+          <Text style={{ color: '#a9e8cf', fontSize: 11, textAlign: 'center', paddingHorizontal: 10, marginTop: 4 }}>The results of this round are shown above.</Text>
+        </View>
+        <Pressable accessibilityLabel="Close" onPress={close} style={{ position: 'absolute', top: 52, right: 16, width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: '#12a862', borderWidth: 2, borderColor: '#d9ffe8', borderBottomWidth: 5 }}>
+          <Text style={{ ...white, fontSize: 18 }}>✕</Text>
+        </Pressable>
+      </View>
     </Modal>
   );
 }

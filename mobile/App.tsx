@@ -33,7 +33,7 @@ import { BOOST, levels, lowData, MIC } from './voice';
 import { FamilyScreen } from './family';
 import { Tasks } from './familyhome';
 import { RoomBackground } from './RoomBackground';
-import { Entrance, Join, MicMenu, Score, ScoreBox, TimerChip, TimerPicker, Trophy } from './RoomExtras';
+import { Entrance, Join, MicMenu, Score, ScoreBox, TimerChip, TimerPicker, Trophy, Winner, Winners } from './RoomExtras';
 import { Recharge } from './Recharge';
 import { DataCenter } from './DataCenter';
 import { Avatar, FrameStore, Worn } from './FrameStore';
@@ -327,6 +327,9 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
   const [joins, setJoins] = useState<Join[]>([]);
   const [score, setScore] = useState<Score | null>(null);
   const [trophy, setTrophy] = useState(0);
+  const [winners, setWinners] = useState<Winner[] | null>(null);
+  const scoreNow = useRef<Score | null>(null);
+  scoreNow.current = score;
   const [ask, setAsk] = useState('');
   const [note, setNote] = useState('');
   const [bag, setBag] = useState<{ name: string; amount: number; until: number } | null>(null);
@@ -354,6 +357,22 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
     const [worn, setWorn] = useState<Worn>({});
   const seated = seats.map((x) => x?.uid).filter(Boolean).join(',');
   useEffect(() => { if (seated) framesFor(seated.split(','), (list) => api(`/api/worn?u=${list}`, token)).then(setWorn).catch(() => {}); }, [seated]);
+  // When a running gift timer ends, show who received the most.
+  useEffect(() => {
+    if (!score?.live) return;
+    if (score.until - Date.now() > 1000) setWinners(null);
+    const t = setTimeout(() => {
+      const end = scoreNow.current;
+      if (!end) return;
+      const ids = new Set([...seatsNow.current.map((x) => x?.uid).filter(Boolean) as string[], ...Object.keys(end.points)]);
+      const list = [...ids].map((uid) => {
+        const seat = seatsNow.current.find((x) => x?.uid === uid);
+        return { uid, name: seat?.name || end.names[uid] || 'Guest', rank: seat?.rank, points: end.points[uid] || 0 };
+      }).sort((a, b) => b.points - a.points);
+      if (list.length) setWinners(list);
+    }, Math.max(0, score.until - Date.now()) + 800);
+    return () => clearTimeout(t);
+  }, [score?.until]);
   const live = useRef<any>({ n: 0, key: 0, waiting: {}, heard: new Set(), known: new Set(), queue: Promise.resolve() });
 
   const call = (t: string, data: object = {}) => new Promise<any>((ok, no) => {
@@ -415,7 +434,7 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
       }
       if (m.t === 'pk') { setAsk(''); setNote(''); return setPk({ team: m.team, red: m.red, blue: m.blue, mine: m.mine, theirs: m.theirs, until: Date.now() + m.left }); }
       if (m.t === 'pkask') return setAsk(m.from);
-      if (m.t === 'score') return setScore(m.off ? null : { until: Date.now() + m.left, points: m.points });
+      if (m.t === 'score') return setScore(m.off ? null : { until: Date.now() + m.left, live: m.left > 0, points: m.points, names: m.names || {} });
       if (m.t === 'trophy') return setTrophy(m.total);
       if (m.t === 'bag') return setBag({ name: m.name, amount: m.amount, until: Date.now() + (m.left ?? 44000) });
       if (m.t === 'banner') { setBanner(m); return void setTimeout(() => setBanner(null), 40000); }
@@ -557,6 +576,7 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
         </ScrollView>
         {score && <TimerChip until={score.until} stop={mod ? () => call('score', { mins: 0 }).catch(fail) : undefined} />}
         {joins[0] && <Entrance key={joins[0].id} who={joins[0]} photo={joins[0].uid ? picture('avatar', joins[0].uid) : undefined} done={() => setJoins((old) => old.slice(1))} />}
+        {winners && <Winners list={winners} photo={(uid) => picture('avatar', uid)} close={() => setWinners(null)} />}
         {emoji && <View style={s.panel}><Text style={s.active}>Emojis</Text><Text style={s.dim}>Coming soon</Text></View>}
         {pop && (
           <Pressable style={[StyleSheet.absoluteFill, { zIndex: 25, elevation: 25 }]} onPress={() => setPop(null)}>
