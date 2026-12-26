@@ -44,3 +44,6 @@ export async function framesFor(ids: string[], ask: (list: string) => Promise<Re
   if (old.length) keepFrames(old, await ask(old.join(',')));
   return Object.fromEntries(ids.filter((id) => frames[id]?.frame).map((id) => [id, frames[id].frame]));
 }
+
+// Tells an open room that my own frame changed, so it updates at once.
+export const frameBus: { changed?: () => void } = {};

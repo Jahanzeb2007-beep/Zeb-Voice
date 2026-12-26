@@ -1,7 +1,15 @@
 import { useEffect, useState } from 'react';
 import { Image, ImageSourcePropType, Pressable, ScrollView, Text, View } from 'react-native';
 
-type Live = { id: string; name: string; owner: string; count: number; pk_until?: number };
+type Live = { id: string; name: string; owner: string; count: number; pk_until?: number; locked?: boolean; gifts?: number };
+
+// Official first, then the room with the most gifting today, then the busiest rooms.
+export function roomOrder(all: { id: string; gifts?: number }[]) {
+  const gifts = (id: string) => all.find((r) => r.id === id)?.gifts || 0;
+  const top = all.filter((r) => r.id !== '786' && gifts(r.id) > 0).sort((a, b) => gifts(b.id) - gifts(a.id))[0]?.id;
+  return (x: { id: string; count: number }, y: { id: string; count: number }) =>
+    Number(y.id === '786') - Number(x.id === '786') || Number(y.id === top) - Number(x.id === top) || y.count - x.count;
+}
 
 // Live rooms: a PK medal when a PK is on, otherwise Audio.
 export function Explore({ load, cover, open }: { load: () => Promise<Live[]>; cover: (id: string) => ImageSourcePropType; open: (room: Live) => void }) {
@@ -13,7 +21,7 @@ export function Explore({ load, cover, open }: { load: () => Promise<Live[]>; co
     return () => clearInterval(id);
   }, []);
   const pk = (r: Live) => (r.pk_until || 0) > Date.now();
-  const live = (rooms || []).filter((r) => r.count > 0).sort((a, b) => Number(pk(b)) - Number(pk(a)) || b.count - a.count);
+  const live = (rooms || []).filter((r) => r.count > 0 || r.locked).sort(roomOrder(rooms || []));
   const white = { color: '#fff', fontWeight: '900' as const };
   return (
     <ScrollView contentContainerStyle={{ flexDirection: 'row', flexWrap: 'wrap', paddingVertical: 8 }}>
@@ -27,7 +35,7 @@ export function Explore({ load, cover, open }: { load: () => Promise<Live[]>; co
               ? <><Text style={[white, { backgroundColor: '#e53950', paddingHorizontal: 8, paddingVertical: 3 }]}>⚔️ P</Text><Text style={[white, { backgroundColor: '#1e88e5', paddingHorizontal: 8, paddingVertical: 3 }]}>K 🏅</Text></>
               : <Text style={[white, { backgroundColor: '#1f9d6b', paddingHorizontal: 8, paddingVertical: 3 }]}>🎙 Audio</Text>}
           </View>
-          <Text style={[white, { position: 'absolute', top: 6, right: 6, backgroundColor: 'rgba(0,0,0,0.5)', borderRadius: 10, paddingHorizontal: 6 }]}>👥 {r.count}</Text>
+          <Text style={[white, { position: 'absolute', top: 6, right: 6, backgroundColor: 'rgba(0,0,0,0.5)', borderRadius: 10, paddingHorizontal: 6 }]}>{r.locked ? '🔒' : `👥 ${r.count}`}</Text>
           <View style={{ padding: 8 }}>
             <Text numberOfLines={1} style={white}>{r.name}</Text>
           </View>

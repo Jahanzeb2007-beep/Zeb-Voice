@@ -18,7 +18,7 @@ export function Entrance({ who, photo, done }: { who: Join; photo?: { uri: strin
   const x = useRef(new Animated.Value(-320)).current;
   useEffect(() => {
     Animated.spring(x, { toValue: 0, friction: 8, useNativeDriver: true }).start();
-    const t = setTimeout(done, 3500);
+    const t = setTimeout(done, who.rank?.startsWith('owner') || who.rank === 'official' ? 2500 : 3500);
     return () => clearTimeout(t);
   }, []);
   return (

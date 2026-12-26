@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Alert, AppState, BackHandler, Dimensions, FlatList, Image, ImageBackground, Modal, PermissionsAndroid, ScrollView, StatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Nav, Pressable, Reveal, Sparkles } from './Motion';
 import * as SecureStore from 'expo-secure-store';
-import { framesFor, imageChanged, imageNo, keepFrames, read, setImages, refreshImages, save as keep } from './cache';
+import { framesFor, imageChanged, imageNo, keepFrames, frameBus, read, setImages, refreshImages, save as keep } from './cache';
 import Settings from './Settings';
 import { UpdatePill, useAutoUpdate } from './Update';
 import { Club as Level, ClubTrophy, Gifter } from './ClubLevel';
@@ -16,12 +16,15 @@ import { MsgBox } from './MsgBox';
 import { Gift, GIFTS , coins } from './gifts';
 import { Marquee, BagButton, BagTop, ProfileCard } from './Social';
 import { Arena, Pk, PkBoard } from './Arena';
-import { Explore } from './Explore';
+import { Explore, roomOrder } from './Explore';
 import * as Application from 'expo-application';
 import * as ImagePicker from 'expo-image-picker';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { mediaDevices, MediaStream, RTCPeerConnection } from 'react-native-webrtc';
 import { LAYOUTS, LAYOUT_BASE } from './layouts';
+import { Entry, entryFor, EntryVideo } from './EntryVideo';
+import { Followed, LockSheet, RoomGate } from './RoomLock';
+const HOST_SEAT = 2; // same as src/lib.rs
 import InCallManager from 'react-native-incall-manager';
 import { Page, soon } from './screens';
 import { C } from './theme';
@@ -41,9 +44,9 @@ import { Avatar, FrameStore, Worn } from './FrameStore';
 const URL_ = 'https://zeb-voice.03440512068j.workers.dev';
 const BACKGROUNDS = [null, require('./assets/bg1.jpg'), require('./assets/bg2.jpg'), require('./assets/bg3.jpg')];
 const FLAGS: Record<string, string> = { Pakistan: '🇵🇰', India: '🇮🇳', Bangladesh: '🇧🇩', 'Saudi Arabia': '🇸🇦', UAE: '🇦🇪', UK: '🇬🇧', USA: '🇺🇸', Nepal: '🇳🇵', China: '🇨🇳', Turkey: '🇹🇷', Malaysia: '🇲🇾', Indonesia: '🇮🇩', Bhutan: '🇧🇹' };
-type Room = { id: string; name: string; owner: string; count: number; no?: string; country?: string; background?: number; bg_until?: number;  seats?: number };
-type Seat = { crole?: string; rank?: string; name: string; uid: string | null; sid: string | null } | null;
-type Member = { crole?: string; rank?: string; id: string; name: string; uid: string | null };
+type Room = { id: string; name: string; owner: string; count: number; no?: string; country?: string; background?: number; bg_until?: number;  seats?: number; locked?: boolean; gifts?: number };
+type Seat = { muted?: boolean; crole?: string; rank?: string; name: string; uid: string | null; sid: string | null } | null;
+type Member = { host?: boolean; crole?: string; rank?: string; id: string; name: string; uid: string | null };
 type Profile = { rank?: string; uid?: string; username?: string; dob?: string; country?: string; bio?: string; family?: string; gender?: string; account?: boolean; code?: string; ip?: string; email?: string };
 type Line = { mine?: boolean; rank?: string; key: number; name: string; uid: string | null; text: string };
 
@@ -151,7 +154,7 @@ export default function App() {
 
   const save = async () => {
     try { await api('/api/me', token, 'PUT', { ...me, photo }); } catch (e) { setPhoto(undefined); throw e; }
-    if (photo) imageChanged(me.uid!);
+    if (photo) { imageChanged(me.uid!); frameBus.changed?.(); }
     setMe(await api('/api/me', token)); setPhoto(undefined); setTab('Profile');
   };
   const openClub = (c: Club) => (me.username ? setRoom({ id: c.id, name: c.id === '786' ? 'Zeb Voice Official' : `${c.country} Customer Support`, owner: '', count: c.count, country: c.id === '786' ? 'Pakistan' : c.country, background: c.id === '786' ? 11 : 14 }) : setTab('Edit'));
@@ -168,7 +171,7 @@ export default function App() {
   if (splash || !token) return <Splash />;
   if (!me.account) return <Welcome login={login} />;
   if (!me.username || !me.gender) return <ProfileSetup key={me.uid} me={me} photo={picture('avatar', me.uid || '')} upload={pickImage}
-    save={async (body) => { await api('/api/me', token, 'PUT', body); const code = (body as { invite?: string }).invite?.trim(); if (code) await api('/api/invite', token, 'POST', { code, device: Application.getAndroidId() }).catch(fail); if ((body as { photo?: string }).photo) imageChanged(me.uid!); setMe(await api('/api/me', token)); setTab('Home'); }} />;
+    save={async (body) => { await api('/api/me', token, 'PUT', body); const code = (body as { invite?: string }).invite?.trim(); if (code) await api('/api/invite', token, 'POST', { code, device: Application.getAndroidId() }).catch(fail); if ((body as { photo?: string }).photo) { imageChanged(me.uid!); frameBus.changed?.(); } setMe(await api('/api/me', token)); setTab('Home'); }} />;
   const page = (
     <View style={s.screen}>
       <StatusBar barStyle="light-content" />
@@ -186,12 +189,12 @@ export default function App() {
               <Pressable key={n} style={s.sub} onPress={() => setSub(n)}><Text style={sub === n ? s.active : s.dim}>{n}</Text></Pressable>
             ))}
           </View>
-          {sub === 'Following' || sub === 'Events' ? <Page name={sub} /> : (
+          {sub === 'Following' ? <Followed load={() => api('/api/room/followed', token, 'POST', {})} cover={roomPic} open={(r) => setRoom(r as Room)} /> : sub === 'Events' ? <Page name={sub} /> : (
           <Clubs request={(path) => api(path, token)}>{(clubs) => {
             // Popular: Official first, then CS rooms and user rooms together, busiest first.
             const mine = rooms.filter((r) => r.id.length > 3);
             const cards = [...(sub === 'Popular' ? clubs : []).map((c) => ({ id: c.id, name: clubName(c), count: c.count, country: c.id === '786' ? 'Pakistan' : c.country, club: c })), ...mine.map((r) => ({ ...r, club: undefined }))];
-            if (sub === 'Popular') cards.sort((x, y) => Number(y.id === '786') - Number(x.id === '786') || y.count - x.count);
+            if (sub === 'Popular') cards.sort(roomOrder(rooms));
             return (
               <FlatList
                 data={cards} numColumns={3} keyExtractor={(r) => r.id} refreshing={false} onRefresh={() => { newImages(true); load(true); }}
@@ -199,7 +202,7 @@ export default function App() {
                 renderItem={({ item }) => (
                   <Luxe colors={['#4a1d63', '#2a1745', '#140b26']} style={s.roomTile} onPress={() => (item.club ? enter(item.club, clubs, openClub) : me.username ? setRoom(item as Room) : setTab('Edit'))}>
                     <ImageBackground style={[s.fill, { alignSelf: 'stretch' }]} resizeMode={item.club && item.id !== '786' && item.id !== '100' ? 'stretch' : 'cover'} source={roomPic(item.id)}>
-                      <Text style={s.tag}>{item.club && !item.club.active ? '🔒 Jald' : `🎙 ${item.count}`}</Text>
+                      <Text style={s.tag}>{(item as Room).locked ? '🔒' : item.club && !item.club.active ? '🔒 Jald' : `🎙 ${item.count}`}</Text>
                       <Text style={s.tag} numberOfLines={1}>{FLAGS[item.country || ''] || '🌍'} {item.name}</Text>
                     </ImageBackground>
                   </Luxe>
@@ -239,7 +242,7 @@ export default function App() {
         </ScrollView>
       ) : tab === 'Store' || tab === 'Backpack' ? (
         <View style={{ flex: 1 }}>
-                    {<FrameStore key={tab} mine={tab === 'Backpack'} photo={picture('avatar', me.uid || '')} request={(path, method, body) => api(path, token, method, body)} />}
+                    {<FrameStore key={tab} mine={tab === 'Backpack'} photo={picture('avatar', me.uid || '')} request={(path, method, body) => api(path, token, method, body).then((r: any) => { if (path === '/api/store/use') { keepFrames([me.uid!], { [me.uid!]: r.worn }); setWorn(r.worn); frameBus.changed?.(); } return r; })} />}
         </View>
       ) : tab === 'Ruby' ? (
         <Recharge request={(path, method, body) => api(path, token, method, body)} onBack={() => setTab('Profile')} />
@@ -284,7 +287,7 @@ export default function App() {
       {(!room || min) && page}
       {room && (
         <View style={min ? { width: 0, height: 0, overflow: 'hidden' } : StyleSheet.absoluteFill}>
-          <RoomScreen key={room.id} update={update} onMin={() => setMin(true)} onGo={(id) => setRoom({ id, name: 'Room', owner: '', count: 0 })} room={room} token={token} owner={room.id === me.uid || !!me.rank?.startsWith('owner')} onExit={() => setRoom(null)} />
+          <RoomGate key={room.id} id={room.id} onBack={() => setRoom(null)} check={(code) => api('/api/room/access', token, 'POST', { id: room.id, code })}>{(code) => <RoomScreen code={code} update={update} onMin={() => setMin(true)} onGo={(id) => setRoom({ id, name: 'Room', owner: '', count: 0 })} room={room} token={token} owner={room.id === me.uid || !!me.rank?.startsWith('owner')} onExit={() => setRoom(null)} />}</RoomGate>
         </View>
       )}
       {room && min && <Pressable style={s.bubble} onPress={() => setMin(false)}><Image style={s.avatar} source={roomPic(room.id)} /></Pressable>}
@@ -292,10 +295,9 @@ export default function App() {
   );
 }
 
-function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin: () => void; update: ReturnType<typeof useAutoUpdate>; onGo: (id: string) => void; room: Room; token: string; owner: boolean; onExit: () => void }) {
+function RoomScreen({ code, room, token, owner, onExit, onGo, onMin, update }: { code: string; onMin: () => void; update: ReturnType<typeof useAutoUpdate>; onGo: (id: string) => void; room: Room; token: string; owner: boolean; onExit: () => void }) {
   const [playing, setPlaying] = useState(false);
   const [menu, setMenu] = useState<'' | 'main' | 'members' | 'pk' | 'bag' | 'timer'>('');
-  const [areaY, setAreaY] = useState(130);
   const [size, setSize] = useState<{ width: number; height: number }>(Dimensions.get('window'));
   const [info, setInfo] = useState<Room>(room);
   const [seats, setSeats] = useState<Seat[]>([]);
@@ -303,6 +305,27 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
   const [lines, setLines] = useState<Line[]>([]);
   const [text, setText] = useState('');
   const [muted, setMuted] = useState(false);
+  const [roomMuted, setRoomMuted] = useState(false);
+  const roomMutedRef = useRef(false);
+  roomMutedRef.current = roomMuted;
+  const [followed, setFollowed] = useState(false);
+  const [myRoom, setMyRoom] = useState<{ owner?: boolean; role?: string }>({});
+  const [video, setVideo] = useState<Entry | null>(null);
+  const [, setFresh] = useState(0);
+  const [locking, setLocking] = useState(false);
+  const follow = (toggle: boolean) => api('/api/room/follow', token, 'POST', { id: room.id, toggle }).then((r: { on: boolean; owner?: boolean; role?: string }) => { setFollowed(r.on); setMyRoom(r); if (toggle) call('roles').catch(() => {}); });
+  const tapHeart = () => (followed && myRoom.role
+    ? Alert.alert('Unfollow room', `You will also stop being ${myRoom.role === 'deputy' ? 'Deputy Owner' : 'Admin'} here.`, [{ text: 'Cancel' }, { text: 'Unfollow', onPress: () => follow(true).catch(fail) }])
+    : follow(true).catch(fail));
+  // DP changes and ended frames: load again.
+  const reload = () => {
+    newImagesNow();
+    const ids = seatsNow.current.map((x) => x?.uid).filter(Boolean) as string[];
+    if (ids.length) api(`/api/worn?u=${ids.join(',')}`, token).then((w: Worn) => { keepFrames(ids, w); setWorn(Object.fromEntries(ids.map((i) => [i, w[i] || '']))); }).catch(() => {});
+  };
+  const newImagesNow = () => { refreshImages(URL_, true).then(() => setFresh((n) => n + 1)).catch(() => {}); };
+  useEffect(() => { const t = setInterval(reload, 30000); return () => clearInterval(t); }, []);
+  useEffect(() => { follow(false).catch(() => {}); }, []);
   const [talking, setTalking] = useState('');
   const [emoji, setEmoji] = useState(false);
   const [gifts, setGifts] = useState(false);
@@ -388,7 +411,7 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
   const mutedRef = useRef(false);
   mutedRef.current = muted;
   useEffect(() => {
-    const t = setInterval(() => { const l = live.current; levels(l.out, l.inp, l.sid, mutedRef.current, l.tracks || {}).then(setTalking).catch(() => {}); }, 350);
+    const t = setInterval(() => { const l = live.current; l.inp?.getReceivers().forEach((r: any) => { if (r.track) r.track.enabled = !roomMutedRef.current; }); levels(l.out, l.inp, l.sid, mutedRef.current, l.tracks || {}).then(setTalking).catch(() => {}); }, 350);
     return () => clearInterval(t);
   }, []);
   const stop = () => {
@@ -409,7 +432,7 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
     const l = live.current;
     let again: ReturnType<typeof setTimeout> | undefined;
     l.known = new Set(); l.heard = new Set(); l.waiting = {}; l.queue = Promise.resolve();
-    const ws = new WebSocket(`${URL_.replace('https', 'wss')}/ws?room=${room.id}&token=${token}`);
+    const ws = new WebSocket(`${URL_.replace('https', 'wss')}/ws?room=${room.id}&token=${token}&code=${code}`);
     l.ws = ws;
     const ping = setInterval(() => ws.readyState === 1 && ws.send('ping'), 30000);
     ws.onopen = async () => {
@@ -444,6 +467,7 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
       if (m.t === 'pkask') return setAsk(m.from);
       if (m.t === 'score') return setScore(m.off ? null : { until: Date.now() + m.left, live: m.left > 0, points: m.points, names: m.names || {} });
       if (m.t === 'trophy') return setTrophy(m.total);
+      if (m.t === 'frame') return reload();
       if (m.t === 'bag') return setBag({ name: m.name, amount: m.amount, until: Date.now() + (m.left ?? 44000) });
       if (m.t === 'banner') { setBanner(m); return void setTimeout(() => setBanner(null), 40000); }
       if (m.t === 'burst') { setBag(null); setBanner({ room: '', amount: '0', kind: 'burst' }); setTimeout(() => setBanner(null), 10000); return add('Lucky bag', null, `burst! ${m.got.length} people joined`); }
@@ -468,6 +492,7 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
       const fresh = (m.people as Member[]).filter((p) => !l.known.has(p.id));
       fresh.forEach((p) => l.known.add(p.id));
       const show = first ? fresh.filter((p) => p.uid === read<Profile>('me', {}).uid) : fresh;
+      if (!first && fresh.length) newImagesNow();
       if (show.length) setJoins((old) => [...old, ...show].slice(-6));
       if (!l.inp) return;
       for (const seat of m.seats as Seat[]) {
@@ -501,78 +526,79 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
   };
   const mute = () => {
     const track = live.current.mic?.getAudioTracks()[0];
-    if (track) { track.enabled = !track.enabled; setMuted(!track.enabled); }
+    if (track) { track.enabled = !track.enabled; setMuted(!track.enabled); call('muted', { on: !track.enabled }).catch(() => {}); }
   };
   const say = () => { if (text.trim()) call('chat', { text, at: atUser && text.startsWith(`@${atUser.name}`) ? atUser.uid : '' }).catch(fail); setText(''); setAtUser(null); };
   const saveRoom = async () => {
     await api('/api/rooms', token, 'POST', edit!);
-    if (edit!.image) imageChanged(room.id);
+    if (edit!.image) { imageChanged(room.id); frameBus.changed?.(); }
     setEdit(null); await call('state');
   };
 
+  useEffect(() => { frameBus.changed = () => { call('frame').catch(() => {}); }; return () => { frameBus.changed = undefined; }; }, []);
   const loadBalance = () => call('balance').then((r) => setBalance(r.coins)).catch(() => {});
   useEffect(() => { if (gifts) loadBalance(); }, [gifts]);
   const teams = !!pk?.team && pk.until > Date.now();
   const chosen = info.background || 0;
   // Every room uses one of the designs; the picture keeps its own shape, so nothing is stretched or cut.
   const layout = LAYOUTS[chosen - LAYOUT_BASE] ?? LAYOUTS[0];
-  const artHeight = size.height;
-  // The design is moved a little to the right to leave a place for the gifting trophy beside mic 1.
-  const shift = Math.round(size.width * 0.09);
-  const artWidth = size.width - shift;
-  const seatX = (x: number) => shift + x * artWidth;
   const trophySize = 40;
-  const order = teams && seats.length >= 8 ? [0, 1, 4, 5, 2, 3, 6, 7] : seats.map((_, i) => i);
-  const seatView = (i: number, place?: object) => {
+  const chairW = Math.min(76, (size.width || 360) / 5 - 2);
+  const host = !!people.find((p) => p.uid === read<Profile>('me', {}).uid)?.host;
+  const seatView = (i: number) => {
     const seat = seats[i];
-    const face = seat?.uid && worn[seat.uid] ? <Avatar source={picture('avatar', seat.uid)} size={32} frame={worn[seat.uid]} />
-      : <View style={[s.circle, !seat && { borderWidth: 0, backgroundColor: 'transparent' }]}>{seat?.uid ? <Image style={s.avatar} source={picture('avatar', seat.uid)} /> : <Text style={s.heart}>{seat ? '🎙' : locks.includes(i) ? '🔒' : ''}</Text>}</View>;
+    const isHost = i === HOST_SEAT;
+    const art = isHost ? require('./assets/ui/seat_host.png') : require('./assets/ui/seat_user.png');
+    const chairH = chairW * (isHost ? 286 / 272 : 288 / 252);
+    const dp = Math.round(chairW * 0.44);
+    const speaking = !!seat?.sid && !seat.muted && talking.split(',').includes(seat.sid);
+    const photo = seat?.uid ? (worn[seat.uid] ? <Avatar source={picture('avatar', seat.uid)} size={dp - 4} frame={worn[seat.uid]} />
+      : <Image style={{ width: dp, height: dp, borderRadius: dp / 2 }} source={picture('avatar', seat.uid)} />) : null;
     return (
-      <Pressable key={i} style={[s.seat, teams && { borderRadius: 14, backgroundColor: i < 4 ? 'rgba(229,57,80,0.45)' : 'rgba(30,136,229,0.45)' }, place]} onPress={() => live.current.seat === i && myUid ? openPop(myUid) : seat?.uid ? openPop(seat.uid) : setPick(i)}>
-        <View ref={(v) => { seatRefs.current[i] = v; }} collapsable={false} style={{ transform: [{ scale: 0.7 }], marginVertical: -7 }}>{!seat ? face : <FireSeat talking={!!seat.sid && talking.split(',').includes(seat.sid)}>{face}</FireSeat>}</View>
-        <Name rank={seat?.rank} style={s.seatName} lines={1}>{seat?.name || `No. ${i + 1}`}</Name>
+      <Pressable key={i} style={[{ width: '20%', alignItems: 'center' }, teams && { borderRadius: 14, backgroundColor: i < 5 ? 'rgba(229,57,80,0.45)' : 'rgba(30,136,229,0.45)' }]} onPress={() => live.current.seat === i && myUid ? openPop(myUid) : seat?.uid ? openPop(seat.uid) : setPick(i)}>
+        <View ref={(v) => { seatRefs.current[i] = v; }} collapsable={false} style={{ width: chairW, height: chairH }}>
+          <Image source={art} style={{ width: chairW, height: chairH }} resizeMode="contain" />
+          {seat && <View style={{ position: 'absolute', left: (chairW - dp) / 2, top: chairH * 0.46 - dp / 2, width: dp, height: dp, alignItems: 'center', justifyContent: 'center', borderRadius: dp / 2, borderWidth: speaking ? 2.5 : 0, borderColor: '#2dff88' }}>
+            {photo || <Text style={s.heart}>🎙</Text>}
+          </View>}
+          {!seat && locks.includes(i) && <Text style={[s.heart, { position: 'absolute', alignSelf: 'center', top: chairH * 0.3 }]}>🔒</Text>}
+          {seat && (speaking || seat.muted) && <View style={{ position: 'absolute', right: 0, bottom: 4, width: 22, height: 22, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: seat.muted ? '#d92d4b' : '#12b866' }}><Text style={{ fontSize: 12 }}>{seat.muted ? '🔇' : '🎙'}</Text></View>}
+        </View>
+        <Name rank={seat?.rank} style={s.seatName} lines={1}>{seat?.name || (isHost ? 'Host' : `No. ${i + 1}`)}</Name>
         {score && seat?.uid && <ScoreBox points={score.points[seat.uid] || 0} />}
       </Pressable>
     );
   };
   const boss = !!read<Profile>('me', {}).rank?.startsWith('owner');
   const openEdit = () => { setMenu(''); if (info.id.length === 3) return Alert.alert('Room settings', 'Ready-made room ka naam, picture aur background fixed hain.'); setEdit({ ...info }); };
-  const csLock = () => {
-    if (!boss || info.id.length !== 3 || info.id === '786') return later();
-    setMenu('');
-    const set = (on: boolean) => api('/api/club/open', token, 'POST', { id: info.id, on }).then(() => Alert.alert('CS room', on ? 'Room sab ke liye khul gaya ✅' : 'Room lock ho gaya 🔒')).catch(fail);
-    Alert.alert('CS room', 'Is room ko sab ke liye kholna hai ya lock karna hai?', [{ text: 'Cancel' }, { text: 'Lock', onPress: () => set(false) }, { text: 'Open', onPress: () => set(true) }]);
-  };
   const later = () => { setMenu(''); Alert.alert('Coming soon', 'This feature is coming in the next update.'); };
   const own = (fn: () => void) => () => (owner ? fn() : Alert.alert('Room settings', 'Only the room owner can change this.'));
   const [BLUE, PINK, ORANGE, GREEN] = ['#4a62ea', '#b354b8', '#e2700f', '#139457'];
   const tiles: [string, string, string, () => void][] = [
     ['👥', 'Members', BLUE, () => setMenu('members')], ['🚫', 'Kick', BLUE, later], ['⭐', 'Admins', BLUE, later], ['🛋️', 'Seat settings', BLUE, own(openEdit)],
-    ['🔊', 'Mute room', PINK, later], ['🪄', 'Voice FX', PINK, later], ['🆚', 'Room PK', PINK, () => setMenu('pk')], ['✏️', 'Edit room', ORANGE, own(openEdit)],
-    ['🔓', 'Room lock', ORANGE, csLock], ['⏱️', 'Timer', ORANGE, () => (mod ? setMenu('timer') : Alert.alert('Timer', 'Only the room Owner, Deputy Owner or an admin can use the timer.'))], ['🎨', 'Background', ORANGE, own(openEdit)], ['🧮', 'Calculator', ORANGE, later],
+    [roomMuted ? '🔇' : '🔊', roomMuted ? 'Unmute room' : 'Mute room', PINK, () => { setRoomMuted(!roomMuted); setMenu(''); }], ['🪄', 'Voice FX', PINK, later], ['🆚', 'Room PK', PINK, () => setMenu('pk')], ['✏️', 'Edit room', ORANGE, own(openEdit)],
+    ['🔓', 'Room lock', ORANGE, () => { setMenu(''); if (info.id.length === 3) Alert.alert('Room lock', 'Official and CS rooms can never be locked.'); else setLocking(true); }], ['⏱️', 'Timer', ORANGE, () => (mod ? setMenu('timer') : Alert.alert('Timer', 'Only the room Owner, Deputy Owner or an admin can use the timer.'))], ['🎨', 'Background', ORANGE, own(openEdit)], ['🧮', 'Calculator', ORANGE, later],
     ['🎁', 'Lucky packet', GREEN, () => setMenu('bag')], ['📣', 'Gather members', GREEN, later], ['🪑', 'Free seat', GREEN, later],
   ];
   return (
     <View style={s.fill}>
       <View ref={rootRef} collapsable={false} style={[s.shade, { backgroundColor: '#0d0620' }]} onLayout={(e) => setSize(e.nativeEvent.layout)}>
-        {/* Mirrored copy fills the strip left free by the shift, so no gap or seam shows */}
-        <Image source={layout.image} style={{ position: 'absolute', top: 0, left: shift - artWidth, width: artWidth, height: artHeight, transform: [{ scaleX: -1 }] }} resizeMode="stretch" />
-        <Image source={layout.image} style={{ position: 'absolute', top: 0, left: shift, width: artWidth, height: artHeight }} resizeMode="stretch" />
+        <Image source={layout.image} style={StyleSheet.absoluteFill as object} resizeMode="cover" />
         <View style={s.header}>
           <Pressable onPress={() => setAbout(true)}><Image style={s.cover} source={roomPic(info.id)} /></Pressable>
           <View style={{ flex: 1 }}>
             <Text style={s.bold} numberOfLines={1}>{FLAGS[info.country || ''] || '🌍'} {info.name}</Text>
             {info.id.length === 3 ? <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}><RoomNumber id={info.id} size={18} /><Text style={s.dim}>👥 {people.length}</Text></View> : <Text style={s.dim}>ID {info.no || '…'}  👥 {people.length}</Text>}
           </View>
+          {!myRoom.owner && <Pressable hitSlop={8} onPress={tapHeart}><Text style={{ fontSize: 24 }}>{followed ? '❤️' : '🖤'}</Text></Pressable>}
           <Pressable onPress={() => setMenu('main')}><Image style={s.tool} source={require('./assets/ui/gear.png')} /></Pressable>
           <Pressable onPress={() => setPower(true)}><Image style={s.tool} source={require('./assets/ui/leave.png')} /></Pressable>
         </View>
         <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: 'rgba(255,255,255,0.35)', marginTop: 6 }} />
-        <View onLayout={(e) => setAreaY(e.nativeEvent.layout.y)} style={{ height: Math.max(0, Math.max(...order.map((_, pos) => layout.seats[pos]?.[1] ?? 0)) * artHeight - areaY + 48) }}>
-          {order.slice(0, layout.seats.length).map((i, pos) => seatView(i, { position: 'absolute', width: 72, marginBottom: 0, left: seatX(layout.seats[pos][0]) - 46, top: layout.seats[pos][1] * artHeight - areaY - 28 }))}
-          {/* Room gifting trophy, in its own place left of the first mic */}
-          <Trophy total={trophy} top={Math.max(-8, layout.seats[0][1] * artHeight - areaY - trophySize / 2 - 38)} size={trophySize} load={() => call('board')} photo={(uid) => picture('avatar', uid)} />
+        <View style={{ height: 46 }}>
+          <Trophy total={trophy} top={4} size={trophySize} load={() => call('board')} photo={(uid) => picture('avatar', uid)} />
         </View>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', rowGap: 14, marginHorizontal: -6 }}>{seats.map((_, i) => seatView(i))}</View>
         {called && <Pressable style={s.button} onPress={() => { const c = called; setCalled(null); take(c.seat).catch(fail); }}><Text style={s.bold}>🎙 {called.from} invited you to mic {called.seat + 1}. Accept</Text></Pressable>}
         {pk && <PkBoard pk={pk} mod={mod} end={() => call('pkend').catch(() => {})} stop={() => call('pkstop').catch(fail)} />}
         {big && <Marquee key={big.key} text={big.text} />}
@@ -590,7 +616,8 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
           ))}
         </ScrollView>
         {score && <TimerChip until={score.until} stop={mod ? () => call('score', { mins: 0 }).catch(fail) : undefined} />}
-        {joins[0] && <Entrance key={joins[0].id} who={joins[0]} photo={joins[0].uid ? picture('avatar', joins[0].uid) : undefined} done={() => setJoins((old) => old.slice(1))} />}
+        {joins[0] && !video && <Entrance key={joins[0].id} who={joins[0]} photo={joins[0].uid ? picture('avatar', joins[0].uid) : undefined} done={() => { setVideo(entryFor(joins[0].rank)); setJoins((old) => old.slice(1)); }} />}
+        {video && <EntryVideo key={video} kind={video} done={() => setVideo(null)} />}
         {winners && <Winners list={winners} photo={(uid) => picture('avatar', uid)} close={() => setWinners(null)} />}
         {emoji && <View style={s.panel}><Text style={s.active}>Emojis</Text><Text style={s.dim}>Coming soon</Text></View>}
         {pop && (
@@ -598,7 +625,12 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
             <View style={{ position: 'absolute', top: pop.y + 45, left: Math.max(8, Math.min(size.width - 188, pop.x - 90)), width: 180, backgroundColor: '#0d0a26', borderRadius: 16, padding: 6 }}>
               <Pressable style={{ padding: 12 }} onPress={() => { setWho(pop.uid); setPop(null); }}><Text style={s.bold}>👤 View profile</Text></Pressable>
               {pop.uid === myUid
-                ? <Pressable style={{ padding: 12 }} onPress={onExit}><Text style={[s.bold, { color: '#ff6b81' }]}>🚪 Leave</Text></Pressable>
+                ? <>
+                    {seats.some((x) => x?.uid === myUid) && <Pressable style={{ padding: 12 }} onPress={() => { setPop(null); mute(); }}><Text style={s.bold}>{muted ? '🎙 Unmute my mic' : '🔇 Mute my mic'}</Text></Pressable>}
+                    <Pressable style={{ padding: 12 }} onPress={() => { setPop(null); setRoomMuted(!roomMuted); }}><Text style={s.bold}>{roomMuted ? '🔊 Unmute room' : '🔈 Mute room'}</Text></Pressable>
+                    {seats.some((x) => x?.uid === myUid) && <Pressable style={{ padding: 12 }} onPress={() => { setPop(null); stop(); call('leave').catch(fail); }}><Text style={s.bold}>⬇️ Leave the mic</Text></Pressable>}
+                    <Pressable style={{ padding: 12 }} onPress={onExit}><Text style={[s.bold, { color: '#ff6b81' }]}>🚪 Leave room</Text></Pressable>
+                  </>
                 : <Pressable style={{ padding: 12 }} onPress={() => { const uid = pop.uid; setPop(null); api('/api/follow', token, 'POST', { uid }).then((r: { following: boolean }) => Alert.alert('Zeb Voice', r.following ? 'Follow ho gaya ✅' : 'Unfollow ho gaya')).catch(fail); }}><Text style={s.bold}>{pop.following ? '✓ Unfollow' : '➕ Follow'}</Text></Pressable>}
             </View>
           </Pressable>
@@ -607,6 +639,7 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
           gift={who !== myUid && people.some((p) => p.uid === who) ? () => { setGiftTo(who); setGiftOnly(true); setGifts(true); setWho(''); } : undefined}
           drop={seats.some((x) => x?.uid === who) && (boss || ((POWER[myRole] || 0) > (POWER[people.find((p) => p.uid === who)?.crole || ''] || 0) && !people.find((p) => p.uid === who)?.rank?.startsWith('owner'))) ? () => { call('drop', { uid: who }).catch(fail); setWho(''); } : undefined}
           deputy={!owner} setRole={(owner || myRole === 'deputy') && who !== room.id && who !== myUid ? (role) => api('/api/club/role', token, 'POST', { uid: who, role, room: room.id }).then(() => call('roles')) : undefined} makeOfficial={(remove) => api('/api/official', token, 'POST', { uid: who, remove })} />}
+        {locking && <LockSheet close={() => setLocking(false)} save={(c) => api('/api/room/lock', token, 'POST', { id: room.id, code: c }).then((r: { locked: boolean }) => { setLocking(false); Alert.alert('Room lock', r.locked ? 'Room locked 🔒' : 'Room unlocked 🔓'); }).catch(fail)} />}
         {gifts && <Pressable style={[StyleSheet.absoluteFill, { zIndex: 20, elevation: 20 }]} onPress={() => { setGifts(false); setGiftOnly(false); setGiftTo(''); }} />}
         {gifts && <View style={{ position: 'absolute', left: 0, right: 0, bottom: 0, zIndex: 21, elevation: 21 }}><GiftPanel balance={balance} key={giftTo} first={giftTo} people={people.filter((p) => p.uid !== myUid && (!giftOnly || p.uid === giftTo))} photo={(uid) => picture('avatar', uid)} close={() => { setGifts(false); setGiftOnly(false); setGiftTo(''); }} send={(gift, to) => { setGifts(false); setGiftOnly(false); setGiftTo(''); (async () => { for (const uid of to) await call('gift', { gift, to: uid, n: 1 }); })().then(loadBalance).catch(fail); }} /></View>}
         {typing && <MsgBox text={text} setText={setText} send={() => { say(); setTyping(false); }} close={() => setTyping(false)} />}
@@ -658,7 +691,7 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
             ? [...people.filter((p) => p.uid && !seats.some((x) => x?.uid === p.uid)).map((p) => ({ icon: '👤', label: p.name, press: () => { call('invite', { uid: p.uid, seat: pick }).catch(fail); setPick(null); setInviting(false); } })),
               { icon: '↩', label: 'Back', press: () => setInviting(false) }]
             : [
-              ...(mod || !locks.includes(pick) ? [{ icon: '🎙', label: 'Take the mic', press: () => { const i = pick; setPick(null); take(i).catch(fail); } }] : []),
+              ...((pick !== HOST_SEAT || host) && (mod || !locks.includes(pick)) ? [{ icon: '🎙', label: 'Take the mic', press: () => { const i = pick; setPick(null); take(i).catch(fail); } }] : []),
               ...(mod ? [
                 { icon: locks.includes(pick) ? '🔓' : '🔒', label: locks.includes(pick) ? 'Unlock the mic' : 'Lock the mic', press: () => { call('lock', { seat: pick, on: !locks.includes(pick) }).catch(fail); setPick(null); } },
                 { icon: '📨', label: 'Invite to the mic', press: () => setInviting(true) },
@@ -685,7 +718,7 @@ function RoomScreen({ room, token, owner, onExit, onGo, onMin, update }: { onMin
             <Text style={s.heading}>Edit room</Text>
             <Field placeholder="Room name (max 24)" value={edit.name} onChangeText={(name) => setEdit({ ...edit, name: Array.from(name).slice(0, 24).join('') })} />
             <Button title={edit.image ? 'Room image selected ✓' : 'Upload room image'} onPress={() => pickImage().then((image) => image && setEdit({ ...edit, image })).catch(fail)} />
-            <Text style={s.text}>Seat designs (8 mics)</Text>
+            <Text style={s.text}>Room background</Text>
             <View style={s.wrap}>
               {LAYOUTS.map((l, i) => <Pressable key={i} onPress={() => setEdit({ ...edit, background: LAYOUT_BASE + i, seats: 8 })}><Image source={l.image} style={[{ width: 72, height: 128, margin: 4, borderRadius: 8 }, edit.background === LAYOUT_BASE + i && s.chosen]} /></Pressable>)}
             </View>

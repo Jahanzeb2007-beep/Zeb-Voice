@@ -1,7 +1,7 @@
-// Clear speech Opus: 48 kbps mono with FEC for packet loss, 20 ms packets, no cut-off in pauses.
+// Clear speech Opus: 32 kbps mono with FEC for packet loss, 40 ms packets (less overhead on weak internet), no cut-off in pauses.
 export const lowData = (sdp: string) => sdp
-  .replace(/useinbandfec=1/g, 'useinbandfec=1;maxaveragebitrate=48000;stereo=0')
-  .replace(/(a=rtpmap:\d+ opus[^\r\n]*)/g, '$1\r\na=ptime:20');
+  .replace(/useinbandfec=1/g, 'useinbandfec=1;maxaveragebitrate=32000;stereo=0')
+  .replace(/(a=rtpmap:\d+ opus[^\r\n]*)/g, '$1\r\na=ptime:40');
 export const MIC: any = { audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false };
 export const BOOST = 5; // playback gain, 0-10
 

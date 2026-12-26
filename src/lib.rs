@@ -7,6 +7,7 @@ use worker::*;
 const RTC: &str = "https://rtc.live.cloudflare.com/v1";
 const PAGE: &str = include_str!("../index.html");
 const SEATS: usize = 12; // web page and unlisted rooms
+const HOST_SEAT: usize = 2; // middle of the top row
 const MAX_PEOPLE: usize = 100;
 mod family;
 mod store;
@@ -121,6 +122,10 @@ struct Person {
     purse: u64, // coins already taken from the account, waiting to be gifted
     #[serde(default)]
     crole: String, // owner, deputy or admin of this room
+    #[serde(default)]
+    staff: String, // the role really given in this room (the app Owner gets none here)
+    #[serde(default)]
+    muted: bool,
 }
 
 fn person(ws: &WebSocket) -> Person {
@@ -195,11 +200,13 @@ impl DurableObject for Room {
         let mut uid = None;
         let mut rank = String::new();
         let mut crole = String::new();
+        let mut staff = String::new();
         if let Some(token) = query(&url, "token") {
             let id = uid_of(&token);
             let mut res = directory(&self.env)?.fetch_with_str(&format!("https://dir/internal/user?uid={id}&room={}", uuid_safe(&room))).await?;
             let user = res.json::<Value>().await?;
             crole = user["crole"].as_str().unwrap_or("").to_string();
+            staff = user["staff"].as_str().unwrap_or("").to_string();
             if let Some(username) = user["username"].as_str() {
                 name = match user["tag"].as_str() { Some(t) if !t.is_empty() => format!("{} 【{t}】", cut(username, 20)), _ => username.into() };
                 rank = user["rank"].as_str().unwrap_or("").to_string();
@@ -210,9 +217,17 @@ impl DurableObject for Room {
         if name.is_empty() {
             name = "Guest".into();
         }
+        // Locked room: the password is checked here too, not only in the app.
+        let ask = format!("https://dir/internal/access?room={}&uid={}&code={}", uuid_safe(&room), uid.as_deref().unwrap_or(""), uuid_safe(&query(&url, "code").unwrap_or_default()));
+        let access = directory(&self.env)?.fetch_with_str(&ask).await?.json::<Value>().await?;
+        if access["ok"].as_bool() != Some(true) {
+            // Someone already inside whose internet dropped may come back within a minute.
+            let seen: u64 = match &uid { Some(u) => self.state.storage().get(&format!("seen:{u}")).await?.unwrap_or(0), None => 0 };
+            if Date::now().as_millis() > seen + 60_000 { return Response::error("This room is locked", 403); }
+        }
         let pair = WebSocketPair::new()?;
         self.state.accept_web_socket(&pair.server);
-        let me = Person { id: uuid::Uuid::new_v4().to_string(), name, room, uid, rank, crole, ..Default::default() };
+        let me = Person { id: uuid::Uuid::new_v4().to_string(), name, room, uid, rank, crole, staff, ..Default::default() };
         pair.server.serialize_attachment(&me)?;
         self.broadcast_state(None).await;
         let mut res = directory(&self.env)?.fetch_with_str(&format!("https://dir/internal/club?room={}", uuid_safe(&me.room))).await?;
@@ -263,6 +278,8 @@ impl DurableObject for Room {
     }
 
     async fn websocket_close(&self, ws: WebSocket, _code: usize, _reason: String, _clean: bool) -> Result<()> {
+        let left = person(&ws);
+        if let Some(u) = left.uid { self.state.storage().put(&format!("seen:{u}"), Date::now().as_millis()).await?; }
         let p = person(&ws);
         if let Some(uid) = &p.uid { self.pay(uid, p.purse).await; }
         self.mic_done(&person(&ws)).await;
@@ -380,9 +397,9 @@ impl Room {
                 let _ = ws.serialize_attachment(&p);
             }
             if let Some(i) = p.seat {
-                seats[i] = json!({ "crole": p.crole, "rank": p.rank, "name": p.name, "uid": p.uid, "sid": if p.live { p.sid.clone() } else { None } });
+                seats[i] = json!({ "crole": p.crole, "rank": p.rank, "muted": p.muted, "name": p.name, "uid": p.uid, "sid": if p.live { p.sid.clone() } else { None } });
             }
-            members.push(json!({ "crole": p.crole, "rank": p.rank, "id": p.id, "name": p.name, "uid": p.uid }));
+            members.push(json!({ "host": clubs::power(&p.staff) >= 2, "crole": p.crole, "rank": p.rank, "id": p.id, "name": p.name, "uid": p.uid }));
         }
         let locks: Vec<usize> = self.state.storage().get("locks").await.ok().flatten().unwrap_or_default();
         self.send(json!({ "t": "state", "locks": locks, "seats": seats, "people": members, "count": people.len(), "room": info }), skip);
@@ -451,7 +468,9 @@ impl Room {
                 if me.crole.is_empty() && locks.contains(&seat) { return Err(Error::RustError("This mic is locked".into())) }
                 me = person(ws);
                 if !self.open_for(&me) { return Err(Error::RustError("Room Owner, Deputy ya Admin room mein nahi hain, is liye mic nahi le sakte".into())) }
+                if limit == 10 && seat == HOST_SEAT && clubs::power(&me.staff) < 2 { return Err(Error::RustError("Host seat is only for the Owner and Deputy Owner".into())) }
                 me.seat = Some(seat);
+                me.muted = false;
                 me.live = false;
                 ws.serialize_attachment(&me)?;
                 let result = self.publish(m).await;
@@ -477,6 +496,7 @@ impl Room {
                 if me.seat.is_none() { return Err(Error::RustError("Take a mic first".into())) }
                 if self.people(Some(&me.id)).iter().any(|(_, p)| p.seat == Some(seat)) { return Err(Error::RustError("Seat is taken".into())) }
                 if me.crole.is_empty() && locks.contains(&seat) { return Err(Error::RustError("This mic is locked".into())) }
+                if limit == 10 && seat == HOST_SEAT && clubs::power(&me.staff) < 2 { return Err(Error::RustError("Host seat is only for the Owner and Deputy Owner".into())) }
                 me.seat = Some(seat);
                 ws.serialize_attachment(&me)?;
                 self.broadcast_state(None).await;
@@ -557,7 +577,7 @@ impl Room {
                         let points = if pk.ends - now <= 30_000 { price.saturating_mul(2) } else { price };
                         // In a team PK the side is the mic of the person who gets the gift.
                         let blue = pk.team && other.seat.is_some_and(|s| (4..8).contains(&s));
-                        if !pk.team || blue || other.seat.is_some_and(|s| s < 4) {
+                        if !pk.team || blue || other.seat.is_some_and(|s| s < 5) {
                             if blue { pk.theirs = pk.theirs.saturating_add(points); } else { pk.mine = pk.mine.saturating_add(points); }
                             let fan = if blue { &mut pk.blue } else { &mut pk.red }.entry(uid.clone()).or_insert((me.name.clone(), 0));
                             fan.1 = fan.1.saturating_add(points);
@@ -598,6 +618,15 @@ impl Room {
                 self.send(json!({ "t": "gift", "gift": id, "n": n, "rank": me.rank, "name": me.name, "to": other.name, "uid": to }), None);
             }
             // Room Owner, Deputy Owner and admins manage the mics.
+            "muted" => {
+                me.muted = m["on"].as_bool() == Some(true);
+                ws.serialize_attachment(&me)?;
+                self.broadcast_state(None).await;
+            }
+            // My frame changed: everyone reloads it now.
+            "frame" => {
+                if let Some(uid) = &me.uid { self.send(json!({ "t": "frame", "uid": uid }), None); }
+            }
             "lock" | "invite" => {
                 if clubs::power(&me.crole) == 0 { return Err(Error::RustError("Only the room Owner, Deputy Owner or an admin can do this".into())) }
                 let seat = m["seat"].as_u64().unwrap_or(99) as usize;
@@ -635,9 +664,10 @@ impl Room {
                 for (other, p) in self.people(None) {
                     let Some(uid) = p.uid else { continue };
                     let mut res = directory(&self.env)?.fetch_with_str(&format!("https://dir/internal/user?uid={uid}&room={room}")).await?;
-                    let role = res.json::<Value>().await?["crole"].as_str().unwrap_or("").to_string();
+                    let fresh_role = res.json::<Value>().await?;
                     let mut fresh = person(&other);
-                    fresh.crole = role;
+                    fresh.crole = fresh_role["crole"].as_str().unwrap_or("").to_string();
+                    fresh.staff = fresh_role["staff"].as_str().unwrap_or("").to_string();
                     other.serialize_attachment(&fresh)?;
                 }
                 self.broadcast_state(None).await;
@@ -745,8 +775,8 @@ struct Profile {
 }
 
 fn seat_limit(info: &Value) -> usize {
-    // App rooms always have the 8 mics of their design.
-    info["seats"].as_u64().map_or(SEATS, |_| 8)
+    // App rooms always have 10 mics; mic 3 is the host seat.
+    info["seats"].as_u64().map_or(SEATS, |_| 10)
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -915,6 +945,9 @@ impl Directory {
         self.write(format!("spent:{uid}"), &spent.saturating_add(amount)).await?; // wealth
         let total: u64 = self.load(format!("clubxp:{room}")).await.unwrap_or(0);
         self.write(format!("clubxp:{room}"), &total.saturating_add(amount)).await?;
+        let today = Date::now().as_millis() / 86_400_000;
+        let (day, sum): (u64, u64) = self.load(format!("daygift:{room}")).await.unwrap_or((0, 0));
+        self.write(format!("daygift:{room}"), &(today, if day == today { sum.saturating_add(amount) } else { amount })).await?;
         let key = format!("gifters:{room}");
         let mut gifters: std::collections::BTreeMap<String, u64> = self.load(key.clone()).await.unwrap_or_default();
         let mine = gifters.entry(uid.to_string()).or_insert(0);
@@ -972,7 +1005,33 @@ impl Directory {
         Ok(Value::Object(list))
     }
 
-    async fn room_list(&self) -> Result<Value> {
+    async fn locked(&self, room: &str) -> Option<String> {
+        if room.len() != 24 { return None; } // Official and CS rooms can never be locked
+        self.load::<String>(format!("lock:{room}")).await.filter(|c| !c.is_empty())
+    }
+
+    // The room's own Owner, Deputy and Admins. The app Owner gets no free pass here.
+    async fn staff(&self, room: &str, uid: &str) -> String {
+        if uid == room { return "owner".into(); }
+        let list: std::collections::BTreeMap<String, String> = self.load(format!("clubroles:{room}")).await.unwrap_or_default();
+        list.get(uid).cloned().unwrap_or_default()
+    }
+
+    async fn access(&self, room: &str, uid: &str, code: &str) -> Result<Value> {
+        let Some(secret) = self.locked(room).await else { return Ok(json!({ "ok": true })) };
+        if !uid.is_empty() && matches!(self.staff(room, uid).await.as_str(), "owner" | "deputy") { return Ok(json!({ "ok": true })) }
+        // Five wrong tries block this user for 10 minutes.
+        let key = format!("tries:{room}:{uid}");
+        let (mut count, since): (u32, u64) = self.load(key.clone()).await.unwrap_or((0, 0));
+        let now = Date::now().as_millis();
+        if now > since + 600_000 { count = 0; }
+        if count >= 5 { return Ok(json!({ "ok": false, "blocked": true })) }
+        if !uid.is_empty() && code == secret { return Ok(json!({ "ok": true })) }
+        if !code.is_empty() { self.write(key, &(count + 1, now)).await?; }
+        Ok(json!({ "ok": false }))
+    }
+
+    async fn room_list(&self, all: bool) -> Result<Value> {
             // One-time clean start requested by the owner: removes every user club. Official and CS clubs stay.
             if self.load::<bool>("wiped:v1".to_string()).await != Some(true) {
                 for prefix in ["room:", "clubroles:", "clubxp:", "gifters:"] {
@@ -994,13 +1053,20 @@ impl Directory {
                             room.no = self.room_no(&room.id).await;
                             self.write(format!("room:{}", room.id), &room).await?;
                         }
-                        rooms.push(room);
+                        let locked = self.locked(&room.id).await.is_some();
+                        if locked && !all { continue; }
+                        let (day, total): (u64, u64) = self.load(format!("daygift:{}", room.id)).await.unwrap_or((0, 0));
+                        let count = room.count;
+                        let mut item = json!(room);
+                        item["locked"] = json!(locked);
+                        item["gifts"] = json!(if day == Date::now().as_millis() / 86_400_000 { total } else { 0 });
+                        rooms.push((count, item));
                     }
                 }
             }
-            rooms.sort_by(|a, b| b.count.total_cmp(&a.count));
+            rooms.sort_by(|a, b| b.0.total_cmp(&a.0));
             rooms.truncate(100);
-        Ok(json!(rooms))
+        Ok(json!(rooms.into_iter().map(|r| r.1).collect::<Vec<Value>>()))
     }
 
     async fn me_view(&self, uid: &str, ip: String) -> Result<Value> {
@@ -1061,8 +1127,15 @@ impl DurableObject for Directory {
             let uid = query(&url, "uid").unwrap_or_default();
             let name = self.load::<Profile>(format!("user:{uid}")).await.map(|p| p.username);
             let tag = self.family_home(&uid).await.map(|f| f.tag).unwrap_or_default();
-            let crole = self.crole(&query(&url, "room").unwrap_or_default(), &uid).await;
-            return Response::from_json(&json!({ "crole": crole, "username": name, "tag": tag, "rank": self.rank(&uid).await }));
+            let room = query(&url, "room").unwrap_or_default();
+            let crole = self.crole(&room, &uid).await;
+            // Host seat: in a user's room only its own Owner and Deputy; ready-made rooms have no user owner.
+            let staff = if room.len() == 24 { self.staff(&room, &uid).await } else { crole.clone() };
+            return Response::from_json(&json!({ "crole": crole, "staff": staff, "username": name, "tag": tag, "rank": self.rank(&uid).await }));
+        }
+        if path == "/internal/access" {
+            let get = |k: &str| query(&url, k).unwrap_or_default();
+            return Response::from_json(&self.access(&get("room"), &get("uid"), &get("code")).await?);
         }
         if path == "/internal/club" {
             return Response::from_json(&self.club(&query(&url, "room").unwrap_or_default()).await);
@@ -1111,7 +1184,7 @@ impl DurableObject for Directory {
             let from = query(&url, "room").unwrap_or_default();
             let amount = query(&url, "amount").unwrap_or_default();
             let kind = query(&url, "kind").unwrap_or_default();
-            let ids: Vec<String> = self.room_list().await?.as_array().map(|l| l.iter().filter(|r| r["count"].as_f64().unwrap_or(0.0) > 0.0).filter_map(|r| r["id"].as_str().map(String::from)).filter(|id| *id != from).take(40).collect()).unwrap_or_default();
+            let ids: Vec<String> = self.room_list(false).await?.as_array().map(|l| l.iter().filter(|r| r["count"].as_f64().unwrap_or(0.0) > 0.0).filter_map(|r| r["id"].as_str().map(String::from)).filter(|id| *id != from).take(40).collect()).unwrap_or_default();
             for id in ids {
                 let stub = self.env.durable_object("ROOM")?.id_from_name(&id)?.get_stub()?;
                 stub.fetch_with_str(&format!("https://room/announce?room={from}&amount={amount}&kind={kind}")).await.ok();
@@ -1202,7 +1275,12 @@ impl DurableObject for Directory {
             return Response::from_json(&json!({ "token": uuid::Uuid::new_v4().to_string() }));
         }
         if path == "/api/images" && method == Method::Get { return Response::from_json(&self.image_list().await?); }
-        if path == "/api/rooms" && method == Method::Get { return Response::from_json(&self.room_list().await?); }
+        if path == "/api/rooms" && method == Method::Get {
+            // The app Owner and Officials also see locked rooms (they still need the password).
+            let viewer = req.headers().get("Authorization")?.and_then(|h| h.strip_prefix("Bearer ").map(uid_of));
+            let all = match viewer { Some(u) => self.owner(&u).await || self.rank(&u).await == "official", None => false };
+            return Response::from_json(&self.room_list(all).await?);
+        }
         if path == "/api/clubs" && method == Method::Get {
             // A CS room is open once someone from that country has the CS role.
             let map = self.state.storage().list_with_options(ListOptions::new().prefix("staff:cs:")).await?;
@@ -1214,7 +1292,7 @@ impl DurableObject for Directory {
                 }
             }
             for (_, country) in CLUBS {
-                if self.load::<bool>(format!("clubopen:{country}")).await == Some(true) { open.push(country.into()); }
+                open.push(country.into()); // CS rooms are never locked
             }
             let mut clubs = Vec::new();
             for (id, country) in CLUBS {
@@ -1339,7 +1417,7 @@ impl DurableObject for Directory {
             let me = self.me_view(&uid, ip).await?;
             if path == "/api/me" { return Response::from_json(&me); }
             let worn = self.inventory(&uid).await.worn;
-            return Response::from_json(&json!({ "me": me, "rooms": self.room_list().await?, "images": self.image_list().await?, "worn": worn }));
+            return Response::from_json(&json!({ "me": me, "rooms": self.room_list(self.owner(&uid).await || self.rank(&uid).await == "official").await?, "images": self.image_list().await?, "worn": worn }));
         }
         if let Some(who) = path.strip_prefix("/api/profile/") {
             let p = self.load::<Profile>(format!("user:{who}")).await.unwrap_or_default();
@@ -1401,6 +1479,58 @@ impl DurableObject for Directory {
             self.write(format!("follows:{uid}"), &if was { mine.saturating_sub(1) } else { mine + 1 }).await?;
             return Response::from_json(&json!({ "following": !was, "followers": count }));
         }
+        if path == "/api/room/access" && method == Method::Post {
+            return Response::from_json(&self.access(&field("id", 24), &uid, &field("code", 4)).await?);
+        }
+        if path == "/api/room/lock" && method == Method::Post {
+            let (id, code) = (field("id", 24), field("code", 4));
+            let allowed = id.len() == 24 && matches!(self.staff(&id, &uid).await.as_str(), "owner" | "deputy");
+            if !allowed { return fail("Only the room Owner or Deputy Owner can lock this room", 403); }
+            if !code.is_empty() && !(code.len() == 4 && code.bytes().all(|b| b.is_ascii_digit())) { return fail("Enter 4 digits", 400); }
+            self.write(format!("lock:{id}"), &code).await?;
+            return Response::from_json(&json!({ "locked": !code.is_empty() }));
+        }
+        if path == "/api/room/follow" && method == Method::Post {
+            let id = field("id", 24);
+            let key = format!("roomfollow:{uid}:{id}");
+            let role = if id.len() == 24 { self.staff(&id, &uid).await } else { String::new() };
+            if role == "owner" { return Response::from_json(&json!({ "on": false, "owner": true })); }
+            let was = !role.is_empty() || self.load::<bool>(key.clone()).await == Some(true);
+            if body["toggle"].as_bool() != Some(true) { return Response::from_json(&json!({ "on": was, "role": role })); }
+            self.write(key, &!was).await?;
+            if was && !role.is_empty() {
+                let roles_key = format!("clubroles:{id}");
+                let mut list: std::collections::BTreeMap<String, String> = self.load(roles_key.clone()).await.unwrap_or_default();
+                list.remove(&uid);
+                self.write(roles_key, &list).await?;
+            }
+            return Response::from_json(&json!({ "on": !was, "role": "" }));
+        }
+        if path == "/api/room/followed" && method == Method::Post {
+            let prefix = format!("roomfollow:{uid}:");
+            let map = self.state.storage().list_with_options(ListOptions::new().prefix(&prefix)).await?;
+            let mut rooms = Vec::new();
+            let mut ids = std::collections::BTreeSet::new();
+            for key in map.keys() {
+                let Some(k) = key?.as_string() else { continue };
+                if self.load::<bool>(k.clone()).await == Some(true) { ids.insert(k[prefix.len()..].to_string()); }
+            }
+            // Rooms where I was made Admin or Deputy before follow existed.
+            let all = self.state.storage().list_with_options(ListOptions::new().prefix("clubroles:")).await?;
+            for key in all.keys() {
+                let Some(k) = key?.as_string() else { continue };
+                let id = k["clubroles:".len()..].to_string();
+                if !self.staff(&id, &uid).await.is_empty() { ids.insert(id); }
+            }
+            for id in ids {
+                if let Some(room) = self.load::<RoomInfo>(format!("room:{id}")).await {
+                    let mut room = json!(room);
+                    room["locked"] = json!(self.locked(&id).await.is_some());
+                    rooms.push(room);
+                }
+            }
+            return Response::from_json(&json!(rooms));
+        }
         // The app Owner can open or close any country's CS room.
         if path == "/api/club/open" && method == Method::Post {
             if !self.owner(&uid).await { return fail("Only the owner can do this", 403); }
@@ -1429,6 +1559,7 @@ impl DurableObject for Directory {
                 let level = clubs::level(self.load(format!("clubxp:{room}")).await.unwrap_or(0));
                 let admins = roles_.values().filter(|r| *r == "admin").count();
                 if let Err(e) = clubs::can_appoint(&role, level, admins, roles_.values().any(|r| r == "deputy")) { return fail(e, 400); }
+                self.write(format!("roomfollow:{who}:{room}"), &true).await?;
                 roles_.insert(who, role);
             }
             self.write(key, &roles_).await?;
