@@ -79,6 +79,31 @@ impl Pk {
 #[derive(Serialize, Deserialize)]
 struct Bag { owner: String, amount: u64, at: u64, grabs: Vec<(String, bool, u64)>, #[serde(default)] room: String }
 
+/// Gift timer: points each person received while it runs.
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default)]
+struct Score { ends: u64, points: std::collections::BTreeMap<String, u64> }
+impl Score {
+    fn view(&self) -> Value { json!({ "t": "score", "left": self.ends.saturating_sub(Date::now().as_millis()), "points": self.points }) }
+}
+
+/// Room trophy: one row for each sender and hour, kept for 7 days.
+#[derive(Serialize, Deserialize, Clone)]
+struct Tip { h: u64, uid: String, name: String, points: u64 }
+fn hour() -> u64 { Date::now().as_millis() / 3_600_000 }
+fn board(tips: &[Tip], hours: u64) -> (u64, Vec<Value>) {
+    let from = hour().saturating_sub(hours - 1);
+    let mut sum = std::collections::BTreeMap::<&str, (&str, u64)>::new();
+    for t in tips.iter().filter(|t| t.h >= from) {
+        let e = sum.entry(&t.uid).or_insert((&t.name, 0));
+        *e = (&t.name, e.1.saturating_add(t.points));
+    }
+    let total = sum.values().map(|v| v.1).sum();
+    let mut list: Vec<_> = sum.into_iter().collect();
+    list.sort_by(|a, b| b.1 .1.cmp(&a.1 .1));
+    (total, list.into_iter().take(20).map(|(uid, v)| json!({ "uid": uid, "name": v.0, "points": v.1 })).collect())
+}
+
 #[derive(Serialize, Deserialize, Clone, Default)]
 struct Person {
     id: String,
@@ -199,6 +224,9 @@ impl DurableObject for Room {
             let left = (bag.at + 44_000).saturating_sub(Date::now().as_millis());
             pair.server.send_with_str(json!({ "t": "bag", "amount": bag.amount, "name": "Someone", "left": left }).to_string()).ok();
         }
+        let tips: Vec<Tip> = self.state.storage().get("tips").await?.unwrap_or_default();
+        pair.server.send_with_str(json!({ "t": "trophy", "total": board(&tips, 24).0 }).to_string()).ok();
+        if let Some(score) = self.state.storage().get::<Score>("score").await? { pair.server.send_with_str(score.view().to_string()).ok(); }
         Response::from_websocket(pair.client)
     }
 
@@ -310,6 +338,14 @@ impl Room {
             .collect()
     }
 
+    // In a user's own room, others may take a mic or write only while the Owner, Deputy or an admin is on a mic.
+    fn open_for(&self, me: &Person) -> bool {
+        me.room.len() != 24 // ready-made and unlisted rooms have no personal owner
+            || !me.crole.is_empty()
+            || matches!(me.rank.split(':').next(), Some("owner" | "official" | "cs"))
+            || self.people(Some(&me.id)).iter().any(|(_, p)| p.seat.is_some() && !p.crole.is_empty())
+    }
+
     fn send(&self, message: Value, skip: Option<&str>) {
         let text = message.to_string();
         for (ws, _) in self.people(skip) {
@@ -399,6 +435,7 @@ impl Room {
                 return self.cloudflare(url, "TURN_KEY_API_TOKEN", Method::Post, Some(json!({ "ttl": 86400 }))).await;
             }
             "chat" => {
+                if !self.open_for(&me) { return Err(Error::RustError("Room Owner, Deputy ya Admin mic par nahi hain, is liye message nahi ja sakta".into())) }
                 let text = cut(m["text"].as_str().unwrap_or(""), 200);
                 self.send(json!({ "t": "chat", "rank": me.rank, "name": me.name, "text": text, "uid": me.uid, "at": cut(m["at"].as_str().unwrap_or(""), 24) }), None);
             }
@@ -413,6 +450,7 @@ impl Room {
                 let locks: Vec<usize> = self.state.storage().get("locks").await?.unwrap_or_default();
                 if me.crole.is_empty() && locks.contains(&seat) { return Err(Error::RustError("This mic is locked".into())) }
                 me = person(ws);
+                if !self.open_for(&me) { return Err(Error::RustError("Room Owner, Deputy ya Admin mic par nahi hain, is liye mic nahi le sakte".into())) }
                 me.seat = Some(seat);
                 me.live = false;
                 ws.serialize_attachment(&me)?;
@@ -429,6 +467,37 @@ impl Room {
                 self.broadcast_state(None).await;
                 let (sid, answer) = result?;
                 return Ok(json!({ "sid": sid, "answer": answer }));
+            }
+            // Already on a mic: change the chair, the voice connection stays.
+            "move" => {
+                let limit = seat_limit(&self.room_info(&me.room, self.people(None).len()).await);
+                let locks: Vec<usize> = self.state.storage().get("locks").await?.unwrap_or_default();
+                me = person(ws);
+                let Some(seat) = m["seat"].as_u64().map(|s| s as usize).filter(|s| *s < limit) else { return Err(Error::RustError("Invalid seat".into())) };
+                if me.seat.is_none() { return Err(Error::RustError("Take a mic first".into())) }
+                if self.people(Some(&me.id)).iter().any(|(_, p)| p.seat == Some(seat)) { return Err(Error::RustError("Seat is taken".into())) }
+                if me.crole.is_empty() && locks.contains(&seat) { return Err(Error::RustError("This mic is locked".into())) }
+                me.seat = Some(seat);
+                ws.serialize_attachment(&me)?;
+                self.broadcast_state(None).await;
+            }
+            "score" => {
+                if clubs::power(&me.crole) == 0 { return Err(Error::RustError("Only the room Owner, Deputy Owner or an admin can use the timer".into())) }
+                let mins = m["mins"].as_u64().unwrap_or(0);
+                if mins == 0 {
+                    self.state.storage().delete("score").await?;
+                    self.send(json!({ "t": "score", "off": true }), None);
+                } else {
+                    if mins > 60 || mins % 5 != 0 { return Err(Error::RustError("Choose a time".into())) }
+                    let score = Score { ends: Date::now().as_millis() + mins * 60_000, ..Default::default() };
+                    self.state.storage().put("score", &score).await?;
+                    self.send(score.view(), None);
+                }
+            }
+            "board" => {
+                let tips: Vec<Tip> = self.state.storage().get("tips").await?.unwrap_or_default();
+                let ((day_total, day), (week_total, week)) = (board(&tips, 24), board(&tips, 168));
+                return Ok(json!({ "day": day, "dayTotal": day_total, "week": week, "weekTotal": week_total }));
             }
             t @ ("live" | "leave") => {
                 if t == "live" {
@@ -503,6 +572,26 @@ impl Room {
                 }
                 let mut res = directory(&self.env)?.fetch_with_str(&format!("https://dir/internal/gifted?uid={uid}&to={to}&room={}&amount={price}", uuid_safe(&me.room))).await?;
                 self.send(res.json::<Value>().await?, None);
+                // Points are for the timer and trophy only; they never move coins.
+                let points = if price > 0 { price } else { gifts::points(id).saturating_mul(n) };
+                if let Some(mut score) = self.state.storage().get::<Score>("score").await? {
+                    if Date::now().as_millis() < score.ends {
+                        let got = score.points.entry(to.to_string()).or_insert(0);
+                        *got = got.saturating_add(points);
+                        self.state.storage().put("score", &score).await?;
+                        self.send(score.view(), None);
+                    }
+                }
+                let mut tips: Vec<Tip> = self.state.storage().get("tips").await?.unwrap_or_default();
+                let now = hour();
+                tips.retain(|t| t.h + 168 > now);
+                match tips.iter_mut().find(|t| t.h == now && t.uid == uid) {
+                    Some(t) => t.points = t.points.saturating_add(points),
+                    None => tips.push(Tip { h: now, uid: uid.clone(), name: me.name.clone(), points }),
+                }
+                if tips.len() > 700 { tips.remove(0); }
+                self.state.storage().put("tips", &tips).await?;
+                self.send(json!({ "t": "trophy", "total": board(&tips, 24).0 }), None);
                 self.send(json!({ "t": "gift", "gift": id, "n": n, "rank": me.rank, "name": me.name, "to": other.name, "uid": to }), None);
             }
             // Room Owner, Deputy Owner and admins manage the mics.

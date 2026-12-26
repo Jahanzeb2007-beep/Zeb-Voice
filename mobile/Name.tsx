@@ -22,8 +22,7 @@ export function Name({ rank, style, children, lines }: { rank?: string; style?: 
   const svip = base === 'svip';
   // Blue: verified user. Red: has a role. Gold: official. Purple: owner.
   const tick = base === 'owner' ? '#a020f0' : base === 'official' ? '#e69500' : base === 'cs' ? '#00b8a9' : base === 'verified' || (verified && (vip || svip)) ? '#1d9bf0' : base && !vip && !svip ? '#e0243a' : '';
-  const title = base === 'owner' ? 'OWNER' : base === 'official' ? 'OFFICIAL' : base === 'cs' ? 'APP CS' : '';
-  const badge = tick ? <Text> <Tick color={tick} />{!!title && <Text style={{ fontSize: 9, fontWeight: '900', color: '#fff', backgroundColor: tick }}> {title} </Text>}</Text> : null;
+  const badge = tick ? <Text> <Tick color={tick} /></Text> : null;
   const letters = Array.from(children);
   const [t, setT] = useState(0);
   useEffect(() => {
@@ -31,7 +30,7 @@ export function Name({ rank, style, children, lines }: { rank?: string; style?: 
     const id = setInterval(() => setT((x) => x + 1), 140);
     return () => clearInterval(id);
   }, [vip, svip]);
-  if (!vip && !svip) return <Text numberOfLines={lines} style={[style, { color: '#fff' }, rankStyle(rank)]}>{children.trim()}{badge}{'  '}</Text>;
+  if (!vip && !svip) return <Text numberOfLines={lines} style={[style, { color: '#fff' }, rankStyle(rank), !!tick && { color: tick }]}>{children.trim()}{badge}{'  '}</Text>;
   const shine = t % (letters.length + 4);
   return (
     <Text numberOfLines={lines} style={[style, { fontWeight: '900', textShadowRadius: svip ? 12 : 6, textShadowColor: svip ? SVIP[t % 6] : '#ffb300' }]}>

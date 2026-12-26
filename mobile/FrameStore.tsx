@@ -28,7 +28,7 @@ export function Avatar({ source, size, frame }: { source: ImageSourcePropType; s
       {item && <Glow box={box} color={color} />}
       {item && <Animated source={item.image} style={StyleSheet.absoluteFill} contentFit="contain" />}
       {item && <Sparks box={box} cx={box * item.cx} cy={box * item.cy} radius={size / 2} color={color} />}
-      <Image source={source} style={{ position: 'absolute', left, top, width: size, height: size, borderRadius: size / 2, backgroundColor: C.card }} />
+      <Image source={source} style={{ position: 'absolute', left: left - (item ? size * 0.07 : 0), top: top - (item ? size * 0.07 : 0), width: size * (item ? 1.14 : 1), height: size * (item ? 1.14 : 1), borderRadius: size, backgroundColor: C.card }} />
     </View>
   );
 }

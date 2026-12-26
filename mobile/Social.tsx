@@ -8,15 +8,8 @@ import { coins } from './gifts';
 const MEDALS: Record<string, number> = { deputy: require('./assets/medals/deputy.png'), owner: require('./assets/medals/owner.png'), official: require('./assets/medals/official.png'), coinseller: require('./assets/medals/coinseller.png'), cs: require('./assets/medals/cs.png'), manager: require('./assets/medals/manager.png'), bdadmin: require('./assets/medals/bdadmin.png'), agency: require('./assets/medals/agency.png') };
 
 export function Medals({ list }: { list: string[] }) {
-  const t = useRef(new Animated.Value(1)).current;
-  useEffect(() => {
-    const a = Animated.loop(Animated.sequence([1.12, 1].map((toValue) => Animated.timing(t, { toValue, duration: 700, useNativeDriver: true }))));
-    a.start();
-    return () => a.stop();
-  }, []);
-  return <View style={s.row}>{list.filter((m) => MEDALS[m] && !(m === 'official' && list.includes('owner'))).map((m) => <Animated.Image key={m} source={MEDALS[m]} resizeMode="contain" style={{ width: 62, height: 46, transform: [{ scale: t }] }} />)}</View>;
+  return <View style={s.row}>{list.filter((m) => MEDALS[m] && !(m === 'official' && list.includes('owner'))).map((m) => <Image key={m} source={MEDALS[m]} resizeMode="contain" style={{ width: 34, height: 26 }} />)}</View>;
 }
-
 
 export const ROOM_ROLES: Record<string, string> = { owner: '👑 Room Owner', deputy: '⭐ Deputy Owner', admin: '🛡 Admin' };
 
@@ -39,10 +32,9 @@ export function ProfileCard({ uid, photo, frame, self, load, close, follow, gift
       <Pressable style={s.back} onPress={close}>
         <View onStartShouldSetResponder={() => true} style={s.card}>
           <Pressable style={s.dots} onPress={() => setMenu(menu ? '' : 'dots')}><Text style={s.big}>•••</Text></Pressable>
-          {frame ? <Avatar source={photo} size={80} frame={frame} /> : <View style={s.ring}><Image source={photo} style={s.photo} /></View>}
+          {frame ? <Avatar source={photo} size={52} frame={frame} /> : <View style={s.ring}><Image source={photo} style={s.photo} /></View>}
           {!p ? <Text style={s.dim}>Loading…</Text> : <>
             <Name rank={p.rank} style={s.name}>{p.username || 'Guest'}</Name>
-            {!!ROOM_ROLES[p.crole] && <Text style={s.pill}>{ROOM_ROLES[p.crole]}</Text>}
             <Text style={s.text}>ID: {p.code || uid}</Text>
             <Text style={s.dim}>{p.country} {p.gender} · Family: {p.family || 'None'}</Text>
             {!!p.bio && <Text style={s.text}>{p.bio}</Text>}
@@ -141,17 +133,17 @@ const s = StyleSheet.create({
   menu: { position: 'absolute', right: 10, top: 48, minWidth: 190, backgroundColor: '#0d0a26', borderRadius: 16, padding: 6, zIndex: 4, elevation: 30 },
   item: { paddingVertical: 10, paddingHorizontal: 12 },
   stats: { flexDirection: 'row', alignSelf: 'stretch', marginVertical: 8 },
-  big: { color: '#fff', fontSize: 20, fontWeight: '900' },
-  icon: { paddingHorizontal: 14, paddingVertical: 6 },
+  big: { color: '#fff', fontSize: 14, fontWeight: '900' },
+  icon: { paddingHorizontal: 12, paddingVertical: 2 },
   gear: { position: 'absolute', right: 16, top: 12, zIndex: 2 },
-  ring: { padding: 4, borderRadius: 52, borderWidth: 3, borderColor: '#ffd36b', borderBottomWidth: 7, backgroundColor: '#3b1d63', elevation: 12 },
+  ring: { padding: 4, borderRadius: 44, borderWidth: 2, borderColor: '#ffd36b', borderBottomWidth: 4, backgroundColor: '#3b1d63', elevation: 12 },
   pill: { color: '#fff', fontWeight: '900', backgroundColor: '#6a1b9a', borderRadius: 12, paddingHorizontal: 12, paddingVertical: 3 },
-  act: { backgroundColor: '#b3246b', borderRadius: 20, paddingHorizontal: 22, paddingVertical: 9 },
+  act: { backgroundColor: '#b3246b', borderRadius: 16, paddingHorizontal: 14, paddingVertical: 5 },
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, justifyContent: 'center' },
-  back: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.5)' },
-  card: { backgroundColor: '#1d1033', borderTopLeftRadius: 28, borderTopRightRadius: 28, padding: 20, gap: 8, alignItems: 'center' },
-  photo: { width: 90, height: 90, borderRadius: 45 },
+  back: { flex: 1, justifyContent: 'center', padding: 32, backgroundColor: 'rgba(0,0,0,0.5)' },
+  card: { backgroundColor: '#1d1033', borderRadius: 22, borderWidth: 1, borderColor: '#ffd36b', padding: 12, gap: 4, alignItems: 'center' },
+  photo: { width: 74, height: 74, borderRadius: 37 },
   banner: { backgroundColor: '#c0392b', borderRadius: 16, paddingHorizontal: 14, paddingVertical: 8 },
   chip: { backgroundColor: '#32204f', borderRadius: 16, paddingHorizontal: 12, paddingVertical: 8 },
-  name: { fontSize: 15, color: '#fff', fontWeight: '800' }, text: { color: '#fff' }, dim: { color: '#c3b3dc' },
+  name: { fontSize: 13, color: '#fff', fontWeight: '800' }, text: { color: '#fff', fontSize: 12 }, dim: { color: '#c3b3dc', fontSize: 11 },
 });
